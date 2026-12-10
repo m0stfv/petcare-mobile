@@ -1,0 +1,16 @@
+PetCare illustrative photographs - demo listings only.
+dogfood.jpg - Existing local image; source not verified by this script.
+rope.jpg - Existing local image; source not verified by this script.
+catfood.jpg - Existing local image; source not verified by this script.
+brush.jpg - Existing local image; source not verified by this script.
+clinic.jpg - Existing local image; source not verified by this script.
+dog.jpg - Existing local image; source not verified by this script.
+cat.jpg - Existing local image; source not verified by this script.
+clinic2.jpg - Dog Getting Checked | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/dog-getting-checked-7469216/
+clinic3.jpg - A Veterinarian Sitting Beside a Black Dog Lying on the Table | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/a-veterinarian-sitting-beside-a-black-dog-lying-on-the-table-6234618/
+shop.jpg - People Outside a Pet Shop | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/people-outside-a-pet-shop-6313294/
+shop2.jpg - Pet Shop Counter with Turtles and Customers | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/pet-shop-counter-with-turtles-and-customers-41032121/
+adoption.jpg - Close-up Shot of a Dog and a Cat Sitting Together | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/close-up-shot-of-a-dog-and-a-cat-sitting-together-14770947/
+scan.jpg - Photograph of a Man Taking a Photo of a Dog | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/photograph-of-a-man-taking-a-photo-of-a-dog-9810664/
+lostdog.jpg - Golden Retriever in Close-up Photography | Pexels License | https://www.pexels.com/license/ | https://www.pexels.com/photo/golden-retriever-in-close-up-photography-11647573/
+Missing images: 
