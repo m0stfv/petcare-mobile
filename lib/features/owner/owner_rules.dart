@@ -13,5 +13,25 @@ class OwnerPreviewRules {
         : (store == 'Paw Mart' ? 65 : 55);
   }
 
+  /// Calendar-day comparison: a treatment starting today is active today,
+  /// even if its stored timestamp is later than the current clock time.
+  static DateTime careDay(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
+
+  static String careDayKey(DateTime value) =>
+      careDay(value).toIso8601String().substring(0, 10);
+
+  static bool medicationScheduledOn(
+    DateTime day,
+    DateTime start,
+    DateTime? end, {
+    bool completed = false,
+  }) {
+    final target = careDay(day);
+    return !completed &&
+        !target.isBefore(careDay(start)) &&
+        (end == null || !target.isAfter(careDay(end)));
+  }
+
   static bool publicListing(String status) => status == 'Available';
 }

@@ -500,16 +500,7 @@ Widget _dailyCare(_OwnerFlows f, OwnerPet pet) {
       .toList();
   final meds = f.d
       .care(pet, false)
-      .where(
-        (r) =>
-            r.type == 'Medications' &&
-            !r.done &&
-            !r.date.isAfter(today) &&
-            (r.nextDose == null ||
-                !r.nextDose!.isBefore(
-                  DateTime(today.year, today.month, today.day),
-                )),
-      )
+      .where((r) => r.type == 'Medications' && _medicationOnA(r, today))
       .toList();
   return _column([
     _sectionLink("Today's care", () => f.records(pet, reminder: true)),
@@ -524,19 +515,13 @@ Widget _dailyCare(_OwnerFlows f, OwnerPet pet) {
       _box(
         child: CheckboxListTile(
           contentPadding: EdgeInsets.zero,
-          value: r.repeat == 'Never' ? r.done : r.taken.contains(_day(today)),
+          value: _reminderDoneA(r, today),
           title: Text(r.title),
           subtitle: Text(
             r.reminderTime.isEmpty ? _day(r.date) : r.reminderTime,
           ),
           onChanged: (v) => f.d.change(() {
-            if (r.repeat == 'Never') {
-              r.done = v ?? false;
-            } else if (v == true) {
-              r.taken.add(_day(today));
-            } else {
-              r.taken.remove(_day(today));
-            }
+            _setReminderDoneA(r, today, v ?? false);
           }),
         ),
       ),
@@ -544,29 +529,195 @@ Widget _dailyCare(_OwnerFlows f, OwnerPet pet) {
   ]);
 }
 
-String _todayKey() => DateTime.now().toIso8601String().substring(0, 10);
+bool _medicationOnA(_Care r, DateTime day) =>
+    OwnerPreviewRules.medicationScheduledOn(
+      day,
+      r.date,
+      r.nextDose,
+      completed: r.done,
+    );
+
 List<String> _doseTimes(_Care r) =>
-    r.times.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-Widget _doseList(_OwnerDemo d, _Care r) => _column([
-  Text(r.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-  Text('${r.dosage} · ${r.frequency}'),
-  for (final time in _doseTimes(r))
-    CheckboxListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      title: Text(time),
-      subtitle: const Text('Today'),
-      value: r.taken.contains('${_todayKey()} $time'),
-      onChanged: (v) => d.change(() {
-        final key = '${_todayKey()} $time';
-        if (v == true) {
-          r.taken.add(key);
-        } else {
-          r.taken.remove(key);
-        }
-      }),
+    r.times
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+// Preserve the existing reminder completion keys for previously saved data.
+bool _reminderDoneA(_Care r, DateTime day) =>
+    r.repeat == 'Never' ? r.done : r.taken.contains(_day(day));
+
+void _setReminderDoneA(_Care r, DateTime day, bool done) {
+  if (r.repeat == 'Never') {
+    r.done = done;
+  } else if (done) {
+    r.taken.add(_day(day));
+  } else {
+    r.taken.remove(_day(day));
+  }
+}
+
+Widget _doseList(_OwnerDemo d, _Care r, {DateTime? date}) {
+  final today = DateUtils.dateOnly(DateTime.now());
+  final day = DateUtils.dateOnly(date ?? today);
+  final times = _doseTimes(r);
+  final scheduled = _medicationOnA(r, day);
+  final future = day.isAfter(today);
+  final key = OwnerPreviewRules.careDayKey(day);
+  final taken = times.where((time) => r.taken.contains('$key $time')).length;
+  return _column([
+    Text(r.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+    Text('${r.dosage} · ${r.frequency}'),
+    const SizedBox(height: 8),
+    Text(
+      DateUtils.isSameDay(day, today) ? "Today's doses" : _day(day),
+      style: const TextStyle(color: _muted),
     ),
-]);
+    if (!scheduled)
+      Text(
+        r.done ||
+                (r.nextDose != null &&
+                    day.isAfter(DateUtils.dateOnly(r.nextDose!)))
+            ? 'Treatment ended'
+            : 'Treatment has not started',
+      )
+    else if (times.isEmpty)
+      const Text('No dose times recorded')
+    else ...[
+      Text('$taken of ${times.length} doses taken'),
+      const SizedBox(height: 6),
+      LinearProgressIndicator(
+        value: taken / times.length,
+        color: _rust,
+        backgroundColor: _peach,
+      ),
+      for (final time in times)
+        CheckboxListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(time),
+          subtitle: Text(
+            r.taken.contains('$key $time')
+                ? 'Taken'
+                : future
+                ? 'Scheduled'
+                : 'Not marked as taken',
+          ),
+          value: r.taken.contains('$key $time'),
+          onChanged: future
+              ? null
+              : (v) => d.change(() {
+                  if (v == true) {
+                    r.taken.add('$key $time');
+                  } else {
+                    r.taken.remove('$key $time');
+                  }
+                }),
+        ),
+    ],
+  ]);
+}
+
+class _VisitReportDetailsA extends StatelessWidget {
+  const _VisitReportDetailsA({required this.pet, required this.report});
+  final OwnerPet pet;
+  final _Care report;
+
+  Widget _detail(String label, String value) => _box(
+    child: _column([
+      Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Text(value.isEmpty ? 'Not recorded' : value),
+    ]),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFFFAF8F5),
+    appBar: AppBar(
+      backgroundColor: Colors.white,
+      foregroundColor: _ink,
+      title: const Text('Visit report details'),
+    ),
+    body: SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          _box(
+            color: _peach,
+            child: _column([
+              const Row(
+                children: [
+                  Icon(Icons.lock_outline, color: _rust),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Clinic report (demo) · Read only',
+                      style: TextStyle(
+                        color: _rust,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              _gap(),
+              Text(
+                report.title,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: _ink,
+                ),
+              ),
+              Text(_day(report.date), style: const TextStyle(color: _muted)),
+            ]),
+          ),
+          _gap(),
+          _detail('Patient', '${pet.name} · ${pet.species}'),
+          _gap(),
+          _detail('Clinic', report.clinic),
+          _gap(),
+          _detail('Veterinarian', report.vetName),
+          _gap(),
+          _detail('Visit notes', report.note),
+          _gap(),
+          _detail('Clinical findings', report.clinicalFindings),
+          _gap(),
+          _detail('Diagnosis', report.diagnosis),
+          _gap(),
+          _detail('Treatment & recommendations', report.recommendations),
+          _gap(),
+          _detail(
+            'Recorded weight',
+            report.visitWeight == null ? '' : '${report.visitWeight} kg',
+          ),
+          _gap(),
+          _detail(
+            'Follow-up date',
+            report.nextDose == null ? '' : _day(report.nextDose!),
+          ),
+          _gap(),
+          _detail(
+            'Attachments',
+            report.document == null
+                ? 'No attachments recorded'
+                : report.documentName,
+          ),
+          _gap(),
+          const Text(
+            'This is a simulated report, not a clinical diagnosis. '
+            'Official reports and PDF export require the clinic integration.',
+            style: TextStyle(color: _muted, fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 class _CareScreen extends StatefulWidget {
   const _CareScreen({
@@ -574,18 +725,22 @@ class _CareScreen extends StatefulWidget {
     required this.data,
     required this.reminder,
     this.initial = 'All',
+    this.reportBookingId,
   });
   final OwnerPet pet;
   final _OwnerDemo data;
   final bool reminder;
   final String initial;
+  final String? reportBookingId;
   @override
   State<_CareScreen> createState() => _CareScreenState();
 }
 
 class _CareScreenState extends State<_CareScreen> {
   late String filter = widget.initial;
+  late String? reportBookingId = widget.reportBookingId;
   Future<void> add() async {
+    if (!widget.reminder && filter == 'Visits') return;
     final result = await showModalBottomSheet<_Care>(
       context: context,
       isScrollControlled: true,
@@ -597,7 +752,9 @@ class _CareScreenState extends State<_CareScreen> {
         chooseType: filter == 'All' && !widget.reminder,
       ),
     );
-    if (result != null && mounted) {
+    if (result != null &&
+        mounted &&
+        (widget.reminder || result.type != 'Visits')) {
       widget.data.change(() {
         widget.data.care(widget.pet, widget.reminder).add(result);
         if (!widget.reminder) {
@@ -608,6 +765,7 @@ class _CareScreenState extends State<_CareScreen> {
   }
 
   Future<void> edit(_Care r) async {
+    if (!widget.reminder && r.isVisitReport) return;
     final result = await showModalBottomSheet<_Care>(
       context: context,
       isScrollControlled: true,
@@ -635,6 +793,7 @@ class _CareScreenState extends State<_CareScreen> {
   }
 
   Future<void> remove(_Care r) async {
+    if (!widget.reminder && r.isVisitReport) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -677,10 +836,11 @@ class _CareScreenState extends State<_CareScreen> {
           widget.data
               .care(widget.pet, widget.reminder)
               .where(
-                (r) =>
-                    filter == 'All' ||
-                    r.type == filter ||
-                    (filter == 'Documents' && r.document != null),
+                (r) => widget.reminder
+                    ? filter == 'All' || r.type == filter
+                    : r.matchesMedicalCategory(filter) &&
+                          (reportBookingId == null ||
+                              r.reportBookingId == reportBookingId),
               )
               .toList()
             ..sort(
@@ -699,21 +859,29 @@ class _CareScreenState extends State<_CareScreen> {
             widget.data,
             widget.pet,
             filter,
-            (v) => setState(() => filter = v),
+            (v) => setState(() {
+              filter = v;
+              reportBookingId = null;
+            }),
           ),
         _gap(),
-        _primary(
-          widget.reminder
-              ? 'Add reminder'
-              : filter == 'Documents'
-              ? 'Upload document'
-              : filter == 'Medications'
-              ? 'Add medication'
-              : filter == 'Vaccinations'
-              ? 'Add vaccination'
-              : 'Add record',
-          add,
-        ),
+        if (!widget.reminder && filter == 'Visits')
+          const Text(
+            'Visit reports appear here after your veterinarian submits them. Demo reports are for preview only.',
+          ),
+        if (widget.reminder || filter != 'Visits')
+          _primary(
+            widget.reminder
+                ? 'Add reminder'
+                : filter == 'Documents'
+                ? 'Upload document'
+                : filter == 'Medications'
+                ? 'Add medication'
+                : filter == 'Vaccinations'
+                ? 'Add vaccination'
+                : 'Add record',
+            add,
+          ),
         _gap(),
         if (filter == 'Medications')
           _box(
@@ -728,8 +896,12 @@ class _CareScreenState extends State<_CareScreen> {
         if (items.isEmpty)
           _emptyPanel(
             Icons.description_outlined,
-            'No records yet',
-            'Keep your pet’s care information organized here.',
+            !widget.reminder && filter == 'Visits'
+                ? 'No visit reports yet'
+                : 'No records yet',
+            !widget.reminder && filter == 'Visits'
+                ? 'Reports are added automatically after submission by a clinic.'
+                : 'Keep your pet’s care information organized here.',
           ),
         for (final r in items)
           Padding(
@@ -744,22 +916,33 @@ class _CareScreenState extends State<_CareScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Edit ${r.title}',
-                      onPressed: () => edit(r),
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete ${r.title}',
-                      onPressed: () => remove(r),
-                      icon: const Icon(Icons.delete_outline),
-                    ),
+                    if (widget.reminder || !r.isVisitReport) ...[
+                      IconButton(
+                        tooltip: 'Edit ${r.title}',
+                        onPressed: () => edit(r),
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete ${r.title}',
+                        onPressed: () => remove(r),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
                   ],
                 ),
                 Text(
-                  '${_day(r.date)} · ${r.type}',
+                  '${_day(r.date)} · ${widget.reminder ? r.type : r.medicalLabel}',
                   style: const TextStyle(color: _muted),
                 ),
+                if (!widget.reminder)
+                  Text(
+                    r.isVisitReport
+                        ? 'Clinic report (demo) · Read only'
+                        : r.type == 'Visits'
+                        ? 'Legacy visit record · Source not verified'
+                        : 'Added by owner',
+                    style: const TextStyle(color: _muted, fontSize: 12),
+                  ),
                 if (r.clinic.isNotEmpty) Text('Clinic: ${r.clinic}'),
                 if (r.vetName.isNotEmpty) Text('Veterinarian: ${r.vetName}'),
                 if (r.recommendations.isNotEmpty) Text(r.recommendations),
@@ -802,13 +985,45 @@ class _CareScreenState extends State<_CareScreen> {
                       ),
                     ),
                   ),
+                if (!widget.reminder && r.isVisitReport)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final theme = Theme.of(context);
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => Theme(
+                            data: theme,
+                            child: _VisitReportDetailsA(
+                              pet: widget.pet,
+                              report: r,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.description_outlined),
+                    label: const Text('View report details'),
+                  ),
                 if (widget.reminder)
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Completed'),
-                    value: r.done,
-                    onChanged: (v) =>
-                        widget.data.change(() => r.done = v ?? false),
+                    title: Text(
+                      r.repeat == 'Never' ? 'Completed' : 'Completed today',
+                    ),
+                    value: _reminderDoneA(r, DateTime.now()),
+                    onChanged:
+                        DateUtils.dateOnly(r.date)
+                                .isAfter(DateUtils.dateOnly(DateTime.now())) ||
+                            (r.repeat != 'Never' &&
+                                !_reminderOn5(r, DateTime.now()))
+                        ? null
+                        : (v) => widget.data.change(
+                            () => _setReminderDoneA(
+                              r,
+                              DateTime.now(),
+                              v ?? false,
+                            ),
+                          ),
                   ),
                 if (!widget.reminder && r.type == 'Medications')
                   _doseList(widget.data, r),
@@ -985,6 +1200,9 @@ class _CareFormState extends State<_CareForm> {
     if ((weight.text.trim().isNotEmpty &&
             (kg == null || !kg.isFinite || kg <= 0)) ||
         title.text.trim().isEmpty ||
+        (!widget.reminder &&
+            type == 'Visits' &&
+            widget.existing?.type != 'Visits') ||
         (type == 'Documents' && !widget.reminder && document == null) ||
         (type == 'Medications' &&
             !widget.reminder &&
@@ -1067,7 +1285,7 @@ class _CareFormState extends State<_CareForm> {
                 if (widget.chooseType) ...[
                   _gap(),
                   _chips(
-                    ['Vaccinations', 'Visits', 'Documents', 'Medications'],
+                    ['Vaccinations', 'Documents', 'Medications'],
                     type,
                     (v) => setState(() => type = v),
                   ),
@@ -1424,7 +1642,7 @@ class _SharePassportState extends State<_SharePassport> {
     for (final name in [
       'Basic information',
       'Vaccinations',
-      'Visits',
+      'Visit Reports',
       'Medications',
       'Documents',
       'Weight history',
@@ -1455,8 +1673,14 @@ class _SharePassportState extends State<_SharePassport> {
                 for (final r
                     in widget.data
                         .care(widget.pet, false)
-                        .where((r) => selected.contains(r.type)))
-                  '${r.type}: ${r.title} · ${_day(r.date)}',
+                        .where(
+                          (r) => selected.contains(
+                            r.isVisitReport
+                                ? 'Visit Reports'
+                                : r.medicalCategory,
+                          ),
+                        ))
+                  '${r.medicalLabel}: ${r.title} · ${_day(r.date)}',
                 if (selected.contains('Weight history'))
                   for (final e in widget.data.weights[widget.pet] ?? [])
                     '${_day(e.date)} · ${e.kg} kg',

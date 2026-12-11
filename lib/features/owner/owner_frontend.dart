@@ -88,6 +88,17 @@ class _Care {
   final String title, type, note;
   String id = _newLocalId();
   String? sourceRecordId;
+  // A booking link identifies a clinic-origin report in this offline demo.
+  // It is not a real verification or authorization mechanism.
+  String? reportBookingId;
+  bool get isVisitReport => type == 'Visits' && reportBookingId != null;
+  String get medicalCategory =>
+      type == 'Visits' && !isVisitReport ? 'Documents' : type;
+  String get medicalLabel => isVisitReport ? 'Visit report' : medicalCategory;
+  bool matchesMedicalCategory(String category) =>
+      category == 'All' ||
+      medicalCategory == category ||
+      (category == 'Documents' && document != null && !isVisitReport);
   final DateTime date;
   bool done = false;
   bool remindNext = false;
@@ -102,7 +113,9 @@ class _Care {
       repeat = 'Never',
       documentType = '',
       vetName = '',
-      recommendations = '';
+      recommendations = '',
+      clinicalFindings = '',
+      diagnosis = '';
   Uint8List? document;
   final Set<String> taken = {};
 }
@@ -446,11 +459,22 @@ class _OwnerFlows {
       ]),
     ),
   );
-  Future<void> records(OwnerPet p, {bool reminder = false}) => page(
+  Future<void> records(
+    OwnerPet p, {
+    bool reminder = false,
+    String initial = 'All',
+    String? reportBookingId,
+  }) => page(
     reminder ? 'Pet calendar' : 'Medical records',
     reminder
         ? _Calendar5(flows: this, initial: p)
-        : _CareScreen(pet: p, data: d, reminder: false),
+        : _CareScreen(
+            pet: p,
+            data: d,
+            reminder: false,
+            initial: initial,
+            reportBookingId: reportBookingId,
+          ),
   );
   Future<void> calendar() => page('Pet calendar', _Calendar5(flows: this));
   Future<void> clinics() =>
@@ -558,36 +582,42 @@ class _OwnerFlows {
           ExpansionTile(
             title: const Text('Demo controls'),
             children: [
-              _primary(
-                'Simulate completed visit (demo)',
-                () => d.change(
+              _primary('Simulate completed visit (demo)', () {
+                if (b.status != 'Approved') return;
+                d.change(
                   () {
+                    final reports = d.care(b.pet, false);
+                    if (!reports.any(
+                      (r) => r.isVisitReport && r.reportBookingId == b.id,
+                    )) {
+                      reports.add(
+                        _Care(
+                            'Visit · ${b.service}',
+                            'Visits',
+                            b.date,
+                            'Demo visit completed. No clinical findings or prescriptions entered.',
+                          )
+                          ..reportBookingId = b.id
+                          ..clinic = b.clinic.name
+                          ..vetName = b.doctor.isEmpty
+                              ? b.clinic.doctor
+                              : b.doctor,
+                      );
+                    }
                     b.status = 'Done';
-                    d
-                        .care(b.pet, false)
-                        .add(
-                          _Care(
-                              'Visit · ${b.service}',
-                              'Visits',
-                              b.date,
-                              'Demo visit completed. No clinical findings or prescriptions entered.',
-                            )
-                            ..clinic = b.clinic.name
-                            ..vetName = b.doctor,
-                        );
                   },
-                  'Demo visit completed',
+                  'Demo visit report available',
                   b.id,
-                ),
-              ),
+                );
+              }),
             ],
           ),
         if (b.status == 'Done') ...[
           _item(
-            'Visit summary',
-            'Open medical timeline',
+            'View visit report',
+            'Open report for this appointment',
             Icons.description_outlined,
-            () => records(b.pet),
+            () => records(b.pet, initial: 'Visits', reportBookingId: b.id),
           ),
           OutlinedButton(
             onPressed: () => book(b.clinic, previous: b),

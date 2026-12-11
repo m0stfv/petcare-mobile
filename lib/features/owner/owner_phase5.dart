@@ -63,6 +63,7 @@ Widget _stat5(
   IconData icon, {
   VoidCallback? onTap,
   bool selected = false,
+  bool shortcut = false,
 }) => Material(
   color: selected ? _peach : Colors.white,
   borderRadius: BorderRadius.circular(16),
@@ -74,7 +75,16 @@ Widget _stat5(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: _rust, size: 24),
+          if (shortcut)
+            Row(
+              children: [
+                Icon(icon, color: _rust, size: 24),
+                const Spacer(),
+                const Icon(Icons.chevron_right, color: _muted, size: 18),
+              ],
+            )
+          else
+            Icon(icon, color: _rust, size: 24),
           const SizedBox(height: 8),
           Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
           Text(value, style: const TextStyle(color: _muted, fontSize: 12)),
@@ -83,22 +93,26 @@ Widget _stat5(
     ),
   ),
 );
-Widget _healthSummary5(_OwnerDemo d, OwnerPet p) => _column([
+Widget _healthSummary5(_OwnerDemo d, OwnerPet p, _OwnerFlows flows) => _column([
   Row(
     children: [
       Expanded(
         child: _stat5(
-          'Vaccination',
-          '${d.care(p, false).where((r) => r.type == 'Vaccinations').length} recorded',
+          'Vaccinations',
+          '${d.care(p, false).where((r) => r.matchesMedicalCategory('Vaccinations')).length} recorded',
           Icons.medical_services_outlined,
+          shortcut: true,
+          onTap: () => flows.records(p, initial: 'Vaccinations'),
         ),
       ),
       const SizedBox(width: 8),
       Expanded(
         child: _stat5(
-          'Medication',
-          '${d.care(p, false).where((r) => r.type == 'Medications' && !r.done).length} recorded',
+          'Medications',
+          '${d.care(p, false).where((r) => r.matchesMedicalCategory('Medications')).length} recorded',
           Icons.medication_outlined,
+          shortcut: true,
+          onTap: () => flows.records(p, initial: 'Medications'),
         ),
       ),
     ],
@@ -108,9 +122,11 @@ Widget _healthSummary5(_OwnerDemo d, OwnerPet p) => _column([
     children: [
       Expanded(
         child: _stat5(
-          'Visits',
-          '${d.care(p, false).where((r) => r.type == 'Visits').length} recorded',
+          'Visit Reports',
+          '${d.care(p, false).where((r) => r.isVisitReport).length} recorded',
           Icons.event_available_outlined,
+          shortcut: true,
+          onTap: () => flows.records(p, initial: 'Visits'),
         ),
       ),
       const SizedBox(width: 8),
@@ -119,6 +135,11 @@ Widget _healthSummary5(_OwnerDemo d, OwnerPet p) => _column([
           'Reminders',
           '${d.care(p, true).where((r) => !r.done).length} pending',
           Icons.calendar_today_outlined,
+          shortcut: true,
+          onTap: () => flows.page(
+            'Care reminders',
+            _CareScreen(pet: p, data: d, reminder: true),
+          ),
         ),
       ),
     ],
@@ -146,8 +167,8 @@ Widget _medicalTabs5(
           if (i > 0) const SizedBox(width: 8),
           Expanded(
             child: _stat5(
-              pair[i].$1,
-              '${d.care(p, false).where((r) => r.type == pair[i].$1 || (pair[i].$1 == 'Documents' && r.document != null)).length} records',
+              pair[i].$1 == 'Visits' ? 'Visit Reports' : pair[i].$1,
+              '${d.care(p, false).where((r) => r.matchesMedicalCategory(pair[i].$1)).length} records',
               pair[i].$2,
               selected: selected == pair[i].$1,
               onTap: () => change(pair[i].$1),
@@ -674,9 +695,7 @@ class _Calendar5State extends State<_Calendar5> {
                 .where((r) => r.type == 'Medications' && !r.done))
           (p, r),
     ];
-    bool medOn(_Care r, DateTime date) =>
-        !date.isBefore(DateUtils.dateOnly(r.date)) &&
-        (r.nextDose == null || !date.isAfter(DateUtils.dateOnly(r.nextDose!)));
+    bool medOn(_Care r, DateTime date) => _medicationOnA(r, date);
     bool has(DateTime date) =>
         reminders.any((e) => _reminderOn5(e.$2, date)) ||
         bookings.any((b) => DateUtils.isSameDay(b.date, date)) ||
@@ -793,18 +812,12 @@ class _Calendar5State extends State<_Calendar5> {
             subtitle: Text(
               '${e.$1.name}${e.$2.reminderTime.isEmpty ? '' : ' · ${e.$2.reminderTime}'}',
             ),
-            value: e.$2.repeat == 'Never'
-                ? e.$2.done
-                : e.$2.taken.contains(_day(selected)),
-            onChanged: (v) => f.d.change(() {
-              if (e.$2.repeat == 'Never') {
-                e.$2.done = v ?? false;
-              } else if (v == true) {
-                e.$2.taken.add(_day(selected));
-              } else {
-                e.$2.taken.remove(_day(selected));
-              }
-            }),
+            value: _reminderDoneA(e.$2, selected),
+            onChanged: selected.isAfter(DateUtils.dateOnly(DateTime.now()))
+                ? null
+                : (v) => f.d.change(() {
+                    _setReminderDoneA(e.$2, selected, v ?? false);
+                  }),
           ),
         ),
       for (final b in bookings.where(
@@ -816,21 +829,19 @@ class _Calendar5State extends State<_Calendar5> {
           Icons.event_available_outlined,
           () => f.booking(b),
         ),
-      for (final e in medications.where((x) => medOn(x.$2, selected)))
-        _item(
-          e.$2.title,
-          '${e.$1.name} · ${e.$2.times}',
-          Icons.medication_outlined,
-          () => f.page(
-            'Medications',
-            _CareScreen(
-              pet: e.$1,
-              data: f.d,
-              reminder: false,
-              initial: 'Medications',
+      for (final e in medications.where((x) => medOn(x.$2, selected))) ...[
+        _box(
+          child: _column([
+            Text(e.$1.name, style: const TextStyle(color: _muted)),
+            _doseList(f.d, e.$2, date: selected),
+            TextButton(
+              onPressed: () => f.records(e.$1, initial: 'Medications'),
+              child: const Text('View medication record'),
             ),
-          ),
+          ]),
         ),
+        _gap(),
+      ],
       if (!has(selected))
         _emptyPanel(
           Icons.calendar_today_outlined,

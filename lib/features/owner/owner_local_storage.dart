@@ -252,6 +252,7 @@ OwnerPet _readPet6(Map<String, dynamic> m) => OwnerPet(
 Map<String, dynamic> _care6(_Care r) => {
   'id': r.id,
   'source': r.sourceRecordId,
+  'reportBookingId': r.reportBookingId,
   'title': r.title,
   'type': r.type,
   'date': _date6(r.date),
@@ -270,6 +271,8 @@ Map<String, dynamic> _care6(_Care r) => {
   'documentType': r.documentType,
   'vetName': r.vetName,
   'recommendations': r.recommendations,
+  'clinicalFindings': r.clinicalFindings,
+  'diagnosis': r.diagnosis,
   'document': _bytes6(r.document),
   'taken': r.taken.toList(),
 };
@@ -277,6 +280,7 @@ _Care _readCare6(Map<String, dynamic> m) =>
     _Care(m['title'], m['type'], DateTime.parse(m['date']), m['note'])
       ..id = m['id']
       ..sourceRecordId = m['source']
+      ..reportBookingId = m['reportBookingId'] as String?
       ..done = m['done']
       ..remindNext = m['remind']
       ..nextDose = _optionalDate6(m['next'])
@@ -291,6 +295,8 @@ _Care _readCare6(Map<String, dynamic> m) =>
       ..documentType = m['documentType']
       ..vetName = m['vetName']
       ..recommendations = m['recommendations']
+      ..clinicalFindings = m['clinicalFindings'] as String? ?? ''
+      ..diagnosis = m['diagnosis'] as String? ?? ''
       ..document = _readBytes6(m['document'])
       ..taken.addAll(_strings6(m['taken']));
 Map<String, dynamic> _product6(_Product p) => {

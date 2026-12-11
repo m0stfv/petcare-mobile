@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
 
@@ -50,8 +51,14 @@ class OwnerLocalAccountStore {
     return result;
   }
 
-  static String newLocalId() =>
-      'local_${DateTime.now().microsecondsSinceEpoch}';
+  static String newLocalId() {
+    final random = Random.secure();
+    final token = List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    return 'local_$token';
+  }
 
   static String normalizeEmail(String email) => email.trim().toLowerCase();
 

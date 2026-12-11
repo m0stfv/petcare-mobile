@@ -79,6 +79,7 @@ void main() {
     ]);
     final a = sessions[0]..name = 'A';
     final b = sessions[1]..name = 'B';
+    expect(a.id, isNot(b.id));
     await Future.wait([
       OwnerLocalAccountStore.activate(a),
       OwnerLocalAccountStore.saveSession(b),
