@@ -1,3 +1,4 @@
+import 'package:petcare/features/owner/owner_local_account_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +49,8 @@ Future<void> nameAndType(WidgetTester tester, String type) async {
 }
 
 void main() {
+  setUp(OwnerLocalAccountStore.useMemoryStoreForTesting);
+  tearDown(OwnerLocalAccountStore.resetTestingOverrides);
   testWidgets('Name required and no decorative image', (tester) async {
     await launch(tester);
     expect(tester.widget<FilledButton>(next).onPressed, isNull);

@@ -1,10 +1,14 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/localization/locale_provider.dart';
 import '../../core/router/app_routes.dart';
 import '../owner/owner_session.dart';
+import '../owner/owner_local_account_store.dart';
 
 const _rust = Color(0xFFBE462D);
 const _cream = Color(0xFFFAF8F5);
@@ -178,6 +182,32 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
     super.dispose();
   }
 
+  Future<void> _continueAccount() async {
+    if (!_form.currentState!.validate()) return;
+    try {
+      final session = await OwnerLocalAccountStore.findOrCreateByEmail(
+        _email.text.trim(),
+      );
+      if (!mounted) return;
+      _password.clear();
+      _confirm.clear();
+      if (session.name.trim().isNotEmpty) {
+        await OwnerLocalAccountStore.activate(session);
+        if (!mounted) return;
+        context.go(AppRoutes.dashboard, extra: session);
+      } else {
+        context.go(AppRoutes.profileSetup, extra: session);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open your local profile. Please try again.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ar = ref.watch(localeProvider).languageCode == 'ar';
@@ -251,13 +281,7 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
               _Action(
                 buttonKey: const Key('account_continue'),
                 label: ar ? 'متابعة التجربة' : 'Continue in preview',
-                onPressed: () {
-                  if (!_form.currentState!.validate()) return;
-                  // UI preview only. No authentication or credential storage.
-                  _password.clear();
-                  _confirm.clear();
-                  context.go(AppRoutes.profileSetup);
-                },
+                onPressed: _continueAccount,
               ),
             ],
           ),
@@ -281,8 +305,8 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
         const SizedBox(height: 20),
         Text(
           ar
-              ? 'معاينة فقط — استخدم بيانات تجريبية. لا يتم تسجيل حساب أو حفظ كلمة المرور.'
-              : 'UI preview only. Use sample details. No account is created or authenticated, and no password is saved.',
+              ? 'وضع تجريبي محلي: البريد يحدد ملفك على هذا الجهاز. كلمة المرور لا يتم التحقق منها أو حفظها، ولا يوجد تسجيل دخول آمن أو خادم.'
+              : 'Local preview only: your email identifies this device profile. The password is not checked or saved. No secure authentication or server is connected.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: _muted, fontSize: 12, height: 1.5),
         ),
@@ -302,6 +326,38 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   final _name = TextEditingController();
   final _country = TextEditingController();
   final _city = TextEditingController();
+  Uint8List? _profilePhoto;
+  bool _pickingPhoto = false;
+
+  Future<void> _pickProfilePhoto() async {
+    if (_pickingPhoto) return;
+    setState(() => _pickingPhoto = true);
+    try {
+      final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 82,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw StateError('Profile photo is too large');
+      }
+      if (mounted) setState(() => _profilePhoto = bytes);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open this photo. Try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pickingPhoto = false);
+    }
+  }
+
   @override
   void dispose() {
     _name.dispose();
@@ -323,12 +379,62 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
           : 'A few details to make your experience more personal.',
       back: () => context.go(AppRoutes.signIn),
       children: [
-        const Align(
-          alignment: Alignment.center,
-          child: CircleAvatar(
-            radius: 45,
-            backgroundColor: Color(0xFFF2DCCD),
-            child: Icon(Icons.person_outline_rounded, size: 44, color: _rust),
+        Center(
+          child: Column(
+            children: [
+              InkWell(
+                onTap: _pickingPhoto ? null : _pickProfilePhoto,
+                borderRadius: BorderRadius.circular(60),
+                child: Stack(
+                  children: [
+                    CircleAvatar(
+                      radius: 48,
+                      backgroundColor: const Color(0xFFF2DCCD),
+                      backgroundImage: _profilePhoto == null
+                          ? null
+                          : MemoryImage(_profilePhoto!),
+                      child: _profilePhoto == null
+                          ? const Icon(
+                              Icons.person_outline_rounded,
+                              size: 44,
+                              color: _rust,
+                            )
+                          : null,
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: _rust,
+                        child: _pickingPhoto
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.camera_alt_outlined,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _pickingPhoto ? null : _pickProfilePhoto,
+                child: const Text(
+                  'Add profile photo',
+                  style: TextStyle(color: _rust, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 28),
@@ -358,16 +464,30 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
               _Action(
                 buttonKey: const Key('profile_continue'),
                 label: ar ? 'متابعة' : 'Continue',
-                onPressed: () {
+                onPressed: () async {
                   if (!_form.currentState!.validate()) return;
-                  context.go(
-                    AppRoutes.petChoice,
-                    extra: OwnerSession(
-                      name: _name.text.trim(),
-                      country: _country.text.trim(),
-                      city: _city.text.trim(),
-                    ),
-                  );
+                  final extra = GoRouterState.of(context).extra;
+                  final session = extra is OwnerSession
+                      ? extra
+                      : OwnerSession();
+                  session.name = _name.text.trim();
+                  session.country = _country.text.trim();
+                  session.city = _city.text.trim();
+                  session.profilePhoto = _profilePhoto ?? session.profilePhoto;
+                  try {
+                    await OwnerLocalAccountStore.activate(session);
+                    if (context.mounted) {
+                      context.go(AppRoutes.petChoice, extra: session);
+                    }
+                  } catch (_) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not save your local profile.'),
+                        ),
+                      );
+                    }
+                  }
                 },
               ),
             ],
@@ -376,8 +496,8 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         const SizedBox(height: 16),
         Text(
           ar
-              ? 'معاينة الواجهة فقط — لن تحفظ بيانات الملف الشخصي.'
-              : 'Preview only — profile details are not saved yet.',
+              ? 'سيتم حفظ ملفك وصورتك محليًا على هذا الجهاز فقط.'
+              : 'Your profile and photo are saved locally on this device only.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: _muted, fontSize: 12),
         ),
@@ -415,10 +535,24 @@ class PetChoiceScreen extends ConsumerWidget {
             side: const BorderSide(color: _rust),
             shape: const StadiumBorder(),
           ),
-          onPressed: () => context.go(
-            AppRoutes.dashboard,
-            extra: GoRouterState.of(context).extra,
-          ),
+          onPressed: () async {
+            final extra = GoRouterState.of(context).extra;
+            final session = extra is OwnerSession ? extra : OwnerSession();
+            try {
+              await OwnerLocalAccountStore.activate(session);
+              if (context.mounted) {
+                context.go(AppRoutes.dashboard, extra: session);
+              }
+            } catch (_) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Could not save your local profile.'),
+                  ),
+                );
+              }
+            }
+          },
           child: Text(ar ? 'ليس بعد' : 'Not yet'),
         ),
       ],

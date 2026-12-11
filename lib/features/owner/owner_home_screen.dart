@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:io';
@@ -13,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/router/app_routes.dart';
 import 'owner_session.dart';
+import 'owner_local_account_store.dart';
 import 'owner_rules.dart';
 
 part 'owner_frontend.dart';
@@ -31,7 +33,7 @@ const _line = Color(0xFFECDDD5);
 const _hero = Color(0xFFA43D2B);
 
 /// Native Flutter implementation of the original Terracotta owner shell.
-/// Phase 2: interactive owner frontend, session-only demo data.
+/// Owner preview data is persisted locally per demo profile; no backend is connected.
 class OwnerHomeScreen extends StatefulWidget {
   const OwnerHomeScreen({super.key, required this.session});
   final OwnerSession session;
@@ -43,16 +45,47 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
   final _demo = _OwnerDemo();
   late final _flows = _OwnerFlows(this);
   late final _LocalWorkspace _workspace = _LocalWorkspace(this);
+  bool _restoringLocalWorkspace = false;
   @override
   void initState() {
     super.initState();
     _demo.addListener(_refresh);
+    if (session.id.isEmpty) {
+      session.id = OwnerLocalAccountStore.newLocalId();
+    }
+    unawaited(_initializeLocalPersistence());
+  }
+
+  Future<void> _initializeLocalPersistence() async {
+    _restoringLocalWorkspace = true;
+    try {
+      await _workspace.restoreIfExists();
+    } catch (error) {
+      debugPrint('PetCare local workspace restore: $error');
+    } finally {
+      _restoringLocalWorkspace = false;
+    }
+    if (!mounted) return;
+    _workspace.enabled = true;
+    await _workspace.schedule();
+    try {
+      await OwnerLocalAccountStore.saveSession(session, activate: true);
+    } catch (error) {
+      debugPrint('PetCare local profile save: $error');
+    }
   }
 
   void _refresh() {
     if (mounted) {
       setState(() {});
       _workspace.schedule();
+      if (!_restoringLocalWorkspace) {
+        unawaited(
+          OwnerLocalAccountStore.saveSession(session).catchError((error) {
+            debugPrint('PetCare local profile auto-save: $error');
+          }),
+        );
+      }
     }
   }
 
@@ -84,6 +117,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       }
     });
     _workspace.schedule();
+    await OwnerLocalAccountStore.saveSession(session);
   }
 
   Future<void> _open(
@@ -255,7 +289,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
               ),
             ),
             const Spacer(),
-            _roundAction(Icons.person_outline, 'Profile', () => _switch(4)),
+            _profileRoundAction6(session, () => _switch(4)),
             const SizedBox(width: 8),
             _roundAction(
               _demo.notices.any((n) => !_demo.readNotices.contains(n.id))

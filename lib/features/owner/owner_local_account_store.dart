@@ -1,0 +1,171 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:path_provider/path_provider.dart';
+
+import 'owner_session.dart';
+
+/// Device-only demo account storage. It is not authentication and is not encrypted.
+class OwnerLocalAccountStore {
+  static const _fileName = 'petcare-local-accounts-v1.json';
+  static const _maxBytes = 64 * 1024 * 1024;
+  static Future<void>? _tail;
+  static String? _memoryJson;
+  static File? _fileOverride;
+
+  // Explicit test seams: production always uses application support storage.
+  @visibleForTesting
+  static void useMemoryStoreForTesting() {
+    _tail = null;
+    _fileOverride = null;
+    _memoryJson = jsonEncode(_emptyStore());
+  }
+
+  @visibleForTesting
+  static void useFileForTesting(File file) {
+    _tail = null;
+    _memoryJson = null;
+    _fileOverride = file;
+  }
+
+  @visibleForTesting
+  static void resetTestingOverrides() {
+    _tail = null;
+    _memoryJson = null;
+    _fileOverride = null;
+  }
+
+  // Serialize read-modify-write operations to prevent lost updates and
+  // competing writes to the same temporary file.
+  static Future<T> _serialized<T>(Future<T> Function() action) {
+    final previous = _tail;
+    final result = previous == null
+        ? Future<T>.sync(action)
+        : previous.then((_) => action());
+    _tail = result.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) {},
+    );
+    return result;
+  }
+
+  static String newLocalId() =>
+      'local_${DateTime.now().microsecondsSinceEpoch}';
+
+  static String normalizeEmail(String email) => email.trim().toLowerCase();
+
+  static Future<File> _file() async {
+    final override = _fileOverride;
+    if (override != null) return override;
+    final directory = await getApplicationSupportDirectory();
+    await directory.create(recursive: true);
+    return File('${directory.path}${Platform.pathSeparator}$_fileName');
+  }
+
+  static Map<String, dynamic> _emptyStore() => {
+    'version': 1,
+    'activeId': null,
+    'accounts': <String, dynamic>{},
+  };
+
+  static Future<Map<String, dynamic>> _readStore() async {
+    String raw;
+    final memory = _memoryJson;
+    if (memory != null) {
+      raw = memory;
+    } else {
+      final file = await _file();
+      if (!await file.exists()) return _emptyStore();
+      if (await file.length() > _maxBytes) {
+        throw const FormatException('Local account data is too large.');
+      }
+      raw = await file.readAsString();
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid local account data.');
+    }
+    final store = Map<String, dynamic>.from(decoded);
+    if (store['version'] != 1 || store['accounts'] is! Map) {
+      throw const FormatException('Unsupported local account data.');
+    }
+    return store;
+  }
+
+  static Future<void> _writeStore(Map<String, dynamic> store) async {
+    final encoded = jsonEncode(store);
+    if (utf8.encode(encoded).length > _maxBytes) {
+      throw const FormatException('Local account data exceeds 64 MB.');
+    }
+    if (_memoryJson != null) {
+      _memoryJson = encoded;
+      return;
+    }
+    final file = await _file();
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(encoded, flush: true);
+    await temporary.rename(file.path);
+  }
+
+  /// Returns the local profile for this email, or creates an empty preview profile.
+  /// Passwords are deliberately never stored or checked.
+  static Future<OwnerSession> findOrCreateByEmail(String email) => _serialized(
+    () async {
+      final normalized = normalizeEmail(email);
+      if (normalized.isEmpty) {
+        throw const FormatException('Email address is required.');
+      }
+
+      final store = await _readStore();
+      final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
+      for (final value in accounts.values) {
+        if (value is Map) {
+          final account = Map<String, dynamic>.from(value);
+          if (normalizeEmail(account['email'] as String? ?? '') == normalized) {
+            return OwnerSession.fromJson(account);
+          }
+        }
+      }
+
+      final session = OwnerSession(id: newLocalId(), email: normalized);
+      accounts[session.id] = session.toJson();
+      store['accounts'] = accounts;
+      await _writeStore(store);
+      return session;
+    },
+  );
+
+  static Future<OwnerSession?> restoreActiveSession() => _serialized(() async {
+    final store = await _readStore();
+    final activeId = store['activeId'] as String?;
+    if (activeId == null || activeId.isEmpty) return null;
+    final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
+    final value = accounts[activeId];
+    if (value is! Map) return null;
+    return OwnerSession.fromJson(Map<String, dynamic>.from(value));
+  });
+
+  static Future<void> saveSession(
+    OwnerSession session, {
+    bool activate = false,
+  }) => _serialized(() async {
+    if (session.id.isEmpty) session.id = newLocalId();
+    final store = await _readStore();
+    final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
+    accounts[session.id] = session.toJson();
+    store['accounts'] = accounts;
+    if (activate) store['activeId'] = session.id;
+    await _writeStore(store);
+  });
+
+  static Future<void> activate(OwnerSession session) =>
+      saveSession(session, activate: true);
+
+  /// Ends the active preview session but keeps its local profile and pet data.
+  static Future<void> signOut() => _serialized(() async {
+    final store = await _readStore();
+    store['activeId'] = null;
+    await _writeStore(store);
+  });
+}

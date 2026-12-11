@@ -618,23 +618,18 @@ class _Calendar5State extends State<_Calendar5> {
     if (f.session.pets.length == 1) {
       p ??= f.session.pets.first;
     }
-    if (p == null) {
-      p = await showModalBottomSheet<OwnerPet>(
-        context: context,
-        builder: (ctx) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final x in f.session.pets)
-                ListTile(
-                  title: Text(x.name),
-                  onTap: () => Navigator.pop(ctx, x),
-                ),
-            ],
-          ),
+    p ??= await showModalBottomSheet<OwnerPet>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final x in f.session.pets)
+              ListTile(title: Text(x.name), onTap: () => Navigator.pop(ctx, x)),
+          ],
         ),
-      );
-    }
+      ),
+    );
     if (p == null || !mounted) {
       return;
     }
@@ -970,22 +965,38 @@ Widget _profile5(_OwnerHomeScreenState o) {
     _box(
       color: _peach,
       child: _column([
-        Row(
-          children: [
-            _iconTile(Icons.person_outline),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _Heading(
-                s.name.isEmpty ? 'Pet owner' : s.name,
-                s.location.isEmpty ? 'Pet Owner' : s.location,
-              ),
+        InkWell(
+          key: const Key('profile_personal_information'),
+          onTap: () => _editProfile5(o),
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                _ownerAvatar6(s, 58),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _Heading(
+                        s.name.isEmpty ? 'Pet owner' : s.name,
+                        s.location.isEmpty ? 'Pet Owner' : s.location,
+                      ),
+                      if (s.email.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          s.email,
+                          style: const TextStyle(color: _muted, fontSize: 12),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: _rust),
+              ],
             ),
-            IconButton(
-              tooltip: 'Edit account',
-              onPressed: () => _editProfile5(o),
-              icon: const Icon(Icons.edit_outlined, color: _rust),
-            ),
-          ],
+          ),
         ),
         const Divider(color: _line),
         _item(
@@ -1068,19 +1079,7 @@ Widget _profile5(_OwnerHomeScreenState o) {
 }
 
 Future<void> _editProfile5(_OwnerHomeScreenState o) async {
-  final result = await showModalBottomSheet<List<String>>(
-    context: o.context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (_) => _LocationForm6(session: o.session),
-  );
-  if (result != null && o.mounted) {
-    o._demo.change(() {
-      o.session.name = result[0];
-      o.session.country = 'Egypt';
-      o.session.city = result[1];
-    });
-  }
+  await o._open('Personal information', _PersonalInformationForm6(owner: o));
 }
 
 void _settings5(_OwnerHomeScreenState o) => o._open(
@@ -1104,16 +1103,14 @@ void _settings5(_OwnerHomeScreenState o) => o._open(
       Icons.lock_outline,
       () => o._empty(
         'Privacy and access',
-        'No data is sent to a server. Optional local demo storage is not encrypted. Do not use real personal or medical information.',
+        'No data is sent to a server. Demo profile and workspace files are stored on this device and are not encrypted. Do not use real sensitive personal or medical information.',
         Icons.lock_outline,
       ),
     ),
-    _item(
-      'Sign out',
-      'End this preview session',
-      Icons.logout,
-      () => o.context.go(AppRoutes.signIn),
-    ),
+    _item('Sign out', 'End this preview session', Icons.logout, () async {
+      await OwnerLocalAccountStore.signOut();
+      if (o.mounted) o.context.go(AppRoutes.signIn);
+    }),
   ]),
 );
 

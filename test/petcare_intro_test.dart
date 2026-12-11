@@ -1,3 +1,4 @@
+import 'package:petcare/features/owner/owner_local_account_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,8 @@ Future<void> tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  setUp(OwnerLocalAccountStore.useMemoryStoreForTesting);
+  tearDown(OwnerLocalAccountStore.resetTestingOverrides);
   testWidgets('Splash displays logo and opens onboarding', (tester) async {
     await launch(tester);
 

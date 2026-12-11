@@ -155,72 +155,340 @@ const _governorates6 = [
   'Suez',
 ];
 
-class _LocationForm6 extends StatefulWidget {
-  const _LocationForm6({required this.session});
-  final OwnerSession session;
+Widget _ownerAvatar6(OwnerSession session, double diameter) => CircleAvatar(
+  radius: diameter / 2,
+  backgroundColor: _peach,
+  backgroundImage: session.profilePhoto == null
+      ? null
+      : MemoryImage(session.profilePhoto!),
+  child: session.profilePhoto == null
+      ? Icon(Icons.person_outline_rounded, color: _rust, size: diameter * .52)
+      : null,
+);
+
+Widget _profileRoundAction6(OwnerSession session, VoidCallback onTap) =>
+    Material(
+      color: _peach,
+      shape: const CircleBorder(),
+      child: IconButton(
+        tooltip: 'Profile',
+        onPressed: onTap,
+        constraints: const BoxConstraints(minHeight: 42, minWidth: 42),
+        icon: CircleAvatar(
+          radius: 15,
+          backgroundColor: Colors.white,
+          backgroundImage: session.profilePhoto == null
+              ? null
+              : MemoryImage(session.profilePhoto!),
+          child: session.profilePhoto == null
+              ? const Icon(Icons.person_outline_rounded, color: _rust, size: 19)
+              : null,
+        ),
+      ),
+    );
+
+class _PersonalInformationForm6 extends StatefulWidget {
+  const _PersonalInformationForm6({required this.owner});
+  final _OwnerHomeScreenState owner;
+
   @override
-  State<_LocationForm6> createState() => _LocationForm6State();
+  State<_PersonalInformationForm6> createState() =>
+      _PersonalInformationForm6State();
 }
 
-class _LocationForm6State extends State<_LocationForm6> {
-  late final name = TextEditingController(text: widget.session.name);
-  late final city = TextEditingController(
-    text: widget.session.city.split(',').first.trim(),
-  );
-  late String? governorate =
-      _governorates6.contains(widget.session.city.split(',').last.trim())
-      ? widget.session.city.split(',').last.trim()
-      : null;
-  String error = '';
+class _PersonalInformationForm6State extends State<_PersonalInformationForm6> {
+  late final TextEditingController _name;
+  late final TextEditingController _email;
+  late final TextEditingController _phone;
+  late final TextEditingController _city;
+  String? _governorate;
+  Uint8List? _photo;
+  bool _pickingPhoto = false;
+  bool _saving = false;
+  String _error = '';
+
   @override
-  void dispose() {
-    name.dispose();
-    city.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    final session = widget.owner.session;
+    _name = TextEditingController(text: session.name);
+    _email = TextEditingController(text: session.email);
+    _phone = TextEditingController(text: session.phone);
+    final locationParts = session.city
+        .split(',')
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList();
+    _city = TextEditingController(
+      text: locationParts.isEmpty ? '' : locationParts.first,
+    );
+    final lastPart = locationParts.isEmpty ? '' : locationParts.last;
+    _governorate = _governorates6.contains(lastPart) ? lastPart : null;
+    _photo = session.profilePhoto;
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _phone.dispose();
+    _city.dispose();
+    super.dispose();
+  }
+
+  Future<void> _changePhoto() async {
+    if (_pickingPhoto) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, color: _rust),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(sheetContext, 'gallery'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined, color: _rust),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.pop(sheetContext, 'camera'),
+            ),
+            if (_photo != null)
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: _rust),
+                title: const Text('Remove photo'),
+                onTap: () => Navigator.pop(sheetContext, 'remove'),
+              ),
+          ],
+        ),
       ),
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(20),
-        children: [
-          const _Section('Personal information'),
-          _gap(),
-          _field('Full name', name),
-          const Text('Country: Egypt'),
-          _gap(),
-          const Text('Governorate'),
-          _chips(
-            _governorates6,
-            governorate ?? '',
-            (v) => setState(() => governorate = v),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'remove') {
+      setState(() => _photo = null);
+      return;
+    }
+
+    setState(() => _pickingPhoto = true);
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: action == 'camera' ? ImageSource.camera : ImageSource.gallery,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 82,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw StateError('Profile photo is too large');
+      }
+      if (mounted) setState(() => _photo = bytes);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open this photo. Please try again.'),
           ),
-          _gap(),
-          _field('City / district', city),
-          if (error.isNotEmpty)
-            Text(error, style: const TextStyle(color: _rust)),
-          _primary('Save changes', () {
-            if (name.text.trim().isEmpty ||
-                governorate == null ||
-                city.text.trim().isEmpty) {
-              setState(() => error = 'Enter a name, governorate and city.');
-              return;
-            }
-            Navigator.pop(context, [
-              name.text.trim(),
-              [
-                city.text.trim(),
-                if (city.text.trim() != governorate) governorate!,
-              ].join(', '),
-            ]);
-          }),
-        ],
-      ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pickingPhoto = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final email = OwnerLocalAccountStore.normalizeEmail(_email.text);
+    if (_name.text.trim().isEmpty ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email) ||
+        _governorate == null ||
+        _city.text.trim().isEmpty) {
+      setState(() {
+        _error =
+            'Enter your name, a valid email, governorate and city / district.';
+      });
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = '';
+    });
+    final session = widget.owner.session;
+    session.name = _name.text.trim();
+    session.email = email;
+    session.phone = _phone.text.trim();
+    session.country = 'Egypt';
+    session.city = [
+      _city.text.trim(),
+      if (_city.text.trim() != _governorate) _governorate!,
+    ].join(', ');
+    session.profilePhoto = _photo;
+    widget.owner._workspace.schedule();
+
+    try {
+      await OwnerLocalAccountStore.activate(session);
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Could not save your changes on this device. Try again.';
+        });
+      }
+    }
+  }
+
+  Widget _photoEditor() => Center(
+    child: Column(
+      children: [
+        InkWell(
+          onTap: _pickingPhoto ? null : _changePhoto,
+          borderRadius: BorderRadius.circular(70),
+          child: Stack(
+            children: [
+              CircleAvatar(
+                radius: 54,
+                backgroundColor: _peach,
+                backgroundImage: _photo == null ? null : MemoryImage(_photo!),
+                child: _photo == null
+                    ? const Icon(
+                        Icons.person_outline_rounded,
+                        color: _rust,
+                        size: 54,
+                      )
+                    : null,
+              ),
+              Positioned(
+                right: 0,
+                bottom: 2,
+                child: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: _rust,
+                  child: _pickingPhoto
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.camera_alt_outlined,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: _pickingPhoto ? null : _changePhoto,
+          child: const Text(
+            'Change profile photo',
+            style: TextStyle(color: _rust, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     ),
   );
+
+  @override
+  Widget build(BuildContext context) => _column([
+    _box(
+      color: Colors.white,
+      child: _column([
+        _photoEditor(),
+        const Center(
+          child: Text(
+            'Your PetCare profile',
+            style: TextStyle(
+              color: _ink,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Center(
+          child: Text(
+            'Keep your contact details up to date.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _muted, fontSize: 13),
+          ),
+        ),
+      ]),
+    ),
+    _gap(),
+    const _Section('Personal details'),
+    _gap(),
+    _field('Full name', _name),
+    _field('Email address', _email),
+    _field('Phone number (optional)', _phone),
+    _gap(),
+    const _Section('Location'),
+    _gap(),
+    _box(
+      child: _column([
+        const Text(
+          'Country',
+          style: TextStyle(color: _muted, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 7),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
+          decoration: BoxDecoration(
+            color: _soft,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _line),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.location_on_outlined, color: _rust, size: 19),
+              SizedBox(width: 8),
+              Text(
+                'Egypt',
+                style: TextStyle(color: _ink, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+        _gap(),
+        const Text(
+          'Governorate',
+          style: TextStyle(color: _muted, fontWeight: FontWeight.w600),
+        ),
+        _gap(),
+        _chips(
+          _governorates6,
+          _governorate ?? '',
+          (value) => setState(() => _governorate = value),
+        ),
+        _gap(),
+        _field('City / district', _city),
+      ]),
+    ),
+    if (_error.isNotEmpty) ...[
+      _gap(),
+      Text(_error, style: const TextStyle(color: _rust)),
+    ],
+    _gap(),
+    _primary(
+      _saving ? 'Saving...' : 'Save changes',
+      _saving ? () {} : _save,
+      key: const Key('personal_information_save'),
+    ),
+    const SizedBox(height: 8),
+    const Center(
+      child: Text(
+        'Saved locally on this device only.',
+        style: TextStyle(color: _muted, fontSize: 12),
+      ),
+    ),
+  ]);
 }

@@ -1,7 +1,7 @@
 part of 'owner_home_screen.dart';
 
-// An explicitly enabled, single-device DEMO workspace, not an authenticated account.
-// Never enable this for real personal or medical data: JSON is not encrypted.
+// A single-device DEMO workspace, not an authenticated account.
+// Local JSON is not encrypted; use synthetic data only.
 class _LocalWorkspace {
   _LocalWorkspace(this.owner);
   final _OwnerHomeScreenState owner;
@@ -11,7 +11,11 @@ class _LocalWorkspace {
   Future<File> _file() async {
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
-    return File('${dir.path}${Platform.pathSeparator}petcare-demo-v6.json');
+    final rawId = owner.session.id.isEmpty ? 'default' : owner.session.id;
+    final safeId = rawId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    return File(
+      '${dir.path}${Platform.pathSeparator}petcare-demo-v6-$safeId.json',
+    );
   }
 
   Future<void> schedule() {
@@ -40,6 +44,21 @@ class _LocalWorkspace {
     return _queue;
   }
 
+  Future<void> restoreIfExists() async {
+    final file = await _file();
+    if (!await file.exists() && owner.session.pets.isEmpty) {
+      // One-time import of the older single-workspace preview file.
+      final directory = await getApplicationSupportDirectory();
+      final legacy = File(
+        '${directory.path}${Platform.pathSeparator}petcare-demo-v6.json',
+      );
+      if (await legacy.exists()) {
+        await legacy.copy(file.path);
+      }
+    }
+    if (await file.exists()) await restore();
+  }
+
   Future<void> restore() async {
     await _queue;
     final f = await _file();
@@ -54,9 +73,16 @@ class _LocalWorkspace {
       return;
     }
     enabled = false;
+    if (session.id.isNotEmpty) owner.session.id = session.id;
+    if (session.email.isNotEmpty) owner.session.email = session.email;
+    if (session.phone.isNotEmpty) owner.session.phone = session.phone;
     owner.session.name = session.name;
     owner.session.country = session.country;
     owner.session.city = session.city;
+    owner.session.profilePhoto ??= session.profilePhoto;
+    if (session.profilePhoto != null) {
+      owner.session.profilePhoto = session.profilePhoto;
+    }
     owner.session.pets
       ..clear()
       ..addAll(session.pets);
@@ -117,12 +143,12 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
     return _column([
       const _Heading(
         'Local demo workspace',
-        'Optional persistence on this device',
+        'Automatic on-device saving',
         serif: true,
       ),
       _status5(
         'Demo data only',
-        'No account security or encryption. Use synthetic data only. Restore manually after reopening the app; this workspace is shared on this installation.',
+        'Your Pet Owner preview data is saved automatically for this local profile on this device. This file is not encrypted and is not secure account storage. Use demo data only.',
       ),
       _gap(),
       Text(
@@ -138,7 +164,7 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
                 if (!await widget.owner._flows.confirm(
                   context,
                   'Save demo data?',
-                  'This replaces any previously saved demo workspace on this device.',
+                  'This saves the current demo workspace for this local profile on this device.',
                 )) {
                   return;
                 }
@@ -148,7 +174,7 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
                   await w.schedule();
                 }, 'Workspace saved. Changes will be saved automatically.');
               },
-        child: const Text('Enable saving / save now'),
+        child: const Text('Save now'),
       ),
       OutlinedButton(
         onPressed: busy
@@ -348,9 +374,13 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
   };
   return {
     'version': 6,
+    'id': s.id,
+    'email': s.email,
+    'phone': s.phone,
     'name': s.name,
     'country': s.country,
     'city': s.city,
+    'profilePhoto': _bytes6(s.profilePhoto),
     'pets': pets.map(_pet6).toList(),
     'activePets': s.pets.map(pets.indexOf).toList(),
     'records': [
@@ -430,9 +460,13 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
     throw const FormatException('Unsupported demo workspace version');
   }
   final s = OwnerSession(
-    name: m['name'],
-    country: m['country'],
-    city: m['city'],
+    id: m['id'] as String? ?? '',
+    email: m['email'] as String? ?? '',
+    phone: m['phone'] as String? ?? '',
+    name: m['name'] as String? ?? '',
+    country: m['country'] as String? ?? '',
+    city: m['city'] as String? ?? '',
+    profilePhoto: _readBytes6(m['profilePhoto']),
   );
   final d = _OwnerDemo();
   final pets = _list6(m['pets']).map((v) => _readPet6(_map6(v))).toList();

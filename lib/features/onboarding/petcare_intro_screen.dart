@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/localization/locale_provider.dart';
 import '../../core/router/app_routes.dart';
+import '../owner/owner_local_account_store.dart';
+import '../owner/owner_session.dart';
 
 const _brand = Color(0xFFBE462D);
 const _cream = Color(0xFFFAF8F5);
@@ -39,15 +41,25 @@ class _PetCareSplashScreenState extends State<PetCareSplashScreen> {
       Duration(milliseconds: reduced ? 0 : 1800),
     );
     var seen = false;
+    OwnerSession? activeSession;
     try {
       final prefs = await SharedPreferences.getInstance();
       seen = prefs.getBool(_seenKey) ?? false;
-    } catch (e) {
-      debugPrint('PetCare onboarding preference: $e');
+    } catch (error) {
+      debugPrint('PetCare onboarding preference: $error');
+    }
+    try {
+      activeSession = await OwnerLocalAccountStore.restoreActiveSession();
+    } catch (error) {
+      debugPrint('PetCare local startup restore: $error');
     }
     await delay;
     if (!mounted) return;
-    context.go(seen ? AppRoutes.signIn : AppRoutes.onboarding);
+    if (activeSession != null) {
+      context.go(AppRoutes.dashboard, extra: activeSession);
+    } else {
+      context.go(seen ? AppRoutes.signIn : AppRoutes.onboarding);
+    }
   }
 
   @override

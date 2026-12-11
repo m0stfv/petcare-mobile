@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/router/app_routes.dart';
 import '../owner/owner_session.dart';
+import '../owner/owner_local_account_store.dart';
 
 const _rust = Color(0xFFBE462D);
 const _cream = Color(0xFFFAF8F5);
@@ -117,7 +118,7 @@ class _PetSetupScreenState extends State<PetSetupScreen> {
           (_ageUnknown || (_useBirth ? _birth != null : _ageEntered)),
     _ => !_picking,
   };
-  void _next() {
+  Future<void> _next() async {
     if (!_valid) return;
     if (_step == 9) {
       final data = GoRouterState.of(context).extra;
@@ -135,6 +136,20 @@ class _PetSetupScreenState extends State<PetSetupScreen> {
           photo: _photo,
         ),
       );
+      try {
+        await OwnerLocalAccountStore.activate(ownerSession);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Pet added for this session, but local saving failed.',
+              ),
+            ),
+          );
+        }
+      }
+      if (!mounted) return;
       if (context.canPop()) {
         context.pop();
       } else {

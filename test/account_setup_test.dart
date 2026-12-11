@@ -1,3 +1,4 @@
+import 'package:petcare/features/owner/owner_local_account_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,6 +75,8 @@ Future<void> reachChoice(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(OwnerLocalAccountStore.useMemoryStoreForTesting);
+  tearDown(OwnerLocalAccountStore.resetTestingOverrides);
   testWidgets('Empty account details do not advance', (tester) async {
     await launch(tester);
     await press(tester, 'account_continue');
