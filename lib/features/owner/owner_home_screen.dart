@@ -7,6 +7,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
 import 'package:flutter/widgets.dart' as fw show AnnotatedRegion;
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart'
+    as fm
+    show DropdownButtonFormField, DropdownMenuItem, InputDecoration;
 import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -669,6 +673,15 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       _primary('Add a new pet', _addPet, key: const Key('owner_add_pet')),
     ],
     for (final animal in session.pets) ...[_petCard4(this, animal), _gap()],
+    if (session.archivedPets.isNotEmpty) ...[
+      _item(
+        'Archived pets',
+        '${session.archivedPets.length} · History retained',
+        Icons.archive_outlined,
+        () => _open('Archived pets', _archivedPetsB()),
+      ),
+      _gap(),
+    ],
     const _Section('Upcoming care'),
     _gap(),
     _item(
@@ -678,6 +691,52 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       _flows.calendar,
     ),
   ]);
+  Widget _archivedPetsB() => _flows.live(
+    (context) => _column([
+      const Text(
+        'Archived pets are excluded from active care. Restore a pet to manage its records again.',
+      ),
+      _gap(),
+      if (session.archivedPets.isEmpty)
+        _emptyPanel(
+          Icons.archive_outlined,
+          'No archived pets',
+          'Restored pets appear in My pets.',
+        ),
+      for (final animal in session.archivedPets) ...[
+        _box(
+          child: _column([
+            Row(
+              children: [
+                _petPhoto(animal, 56),
+                const SizedBox(width: 12),
+                Expanded(child: Text('${animal.name} · ${animal.breed}')),
+              ],
+            ),
+            _gap(),
+            Text(
+              '${(_demo.records[animal] ?? []).length} medical records retained',
+            ),
+            for (final record in _demo.records[animal] ?? <_Care>[])
+              Text(
+                '${record.title} · ${_day(record.date)}',
+                style: const TextStyle(color: _muted),
+              ),
+            OutlinedButton(
+              onPressed: () {
+                _demo.change(() {
+                  session.restorePet(animal);
+                  _selectedPet = session.pets.indexOf(animal);
+                });
+              },
+              child: const Text('Restore pet'),
+            ),
+          ]),
+        ),
+        _gap(),
+      ],
+    ]),
+  );
   Widget _store() => _StoreLanding(flows: _flows, pet: pet);
   Widget _profile() => _profile5(this);
   @override

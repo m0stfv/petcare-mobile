@@ -439,22 +439,39 @@ class _OwnerFlows {
         }),
         OutlinedButton(
           onPressed: () async {
+            if (d.bookings.any(
+                  (b) =>
+                      b.pet == p &&
+                      (b.status == 'Pending' || b.status == 'Approved'),
+                ) ||
+                d.adoption.any(
+                  (a) =>
+                      a.sourcePet == p &&
+                      !['Adopted', 'Rejected', 'Closed'].contains(a.status),
+                ) ||
+                d.lost.any((a) => a.sourcePet == p && a.status != 'Resolved')) {
+              notice(
+                context,
+                'Complete active bookings and listings before archiving.',
+              );
+              return;
+            }
             if (await confirm(
               context,
-              'Remove ${p.name}?',
-              'This removes the pet and its local preview care records.',
+              'Archive ${p.name}?',
+              'Hide this pet from active care. Medical records and history are kept and can be restored.',
             )) {
+              if (!context.mounted) return;
+              final selected = owner.pet;
               d.change(() {
-                session.pets.remove(p);
-                d.records.remove(p);
-                d.reminders.remove(p);
-                d.weights.remove(p);
-                d.scans.remove(p);
+                session.archivePet(p);
+                final index = session.pets.indexOf(selected ?? p);
+                owner._selectedPet = index < 0 ? 0 : index;
               });
-              if (context.mounted) Navigator.pop(context);
+              Navigator.pop(context);
             }
           },
-          child: const Text('Remove pet'),
+          child: const Text('Archive pet'),
         ),
       ]),
     ),
@@ -1499,6 +1516,7 @@ class _Checkout extends StatefulWidget {
 class _CheckoutState extends State<_Checkout> {
   final methods = <String, String>{};
   String payment = 'Cash on delivery';
+  String? governorate, area;
   final address = TextEditingController();
   bool submitting = false;
   @override
@@ -1513,8 +1531,16 @@ class _CheckoutState extends State<_Checkout> {
     final stores = d.cart.keys.map((p) => p.store).toSet();
     String method(String s) => methods[s] ?? 'Home delivery';
     final delivering = stores.any((s) => method(s) == 'Home delivery');
-    int? rate(String s) =>
-        method(s) == 'Store pickup' ? 0 : _deliveryFee6(s, address.text);
+    final deliveryAddress = OwnerPreviewRules.structuredAddress(
+      governorate,
+      area,
+      address.text,
+    );
+    int? rate(String s) => method(s) == 'Store pickup'
+        ? 0
+        : deliveryAddress == null
+        ? null
+        : _deliveryFee6(s, governorate!);
     final fee = stores.fold<int>(0, (n, s) => n + (rate(s) ?? 0));
     final valid = stores.every((s) => rate(s) != null);
     return _column([
@@ -1543,13 +1569,40 @@ class _CheckoutState extends State<_Checkout> {
         _gap(),
       ],
       if (delivering) ...[
-        const Text(
-          'Demo delivery areas: Cairo or Giza. Include the area in your address.',
+        const Text('Demo delivery coverage: selected areas in Cairo and Giza.'),
+        fm.DropdownButtonFormField<String>(
+          key: const Key('checkout_governorate'),
+          initialValue: governorate,
+          decoration: const fm.InputDecoration(labelText: 'Governorate'),
+          items: [
+            for (final g in OwnerPreviewRules.deliveryAreas.keys)
+              fm.DropdownMenuItem(value: g, child: Text(g)),
+          ],
+          onChanged: (value) => setState(() {
+            governorate = value;
+            area = null;
+          }),
+        ),
+        fm.DropdownButtonFormField<String>(
+          key: ValueKey('checkout_area_$governorate'),
+          initialValue: area,
+          decoration: const fm.InputDecoration(labelText: 'City / area'),
+          items: [
+            for (final a
+                in OwnerPreviewRules.deliveryAreas[governorate] ??
+                    const <String>[])
+              fm.DropdownMenuItem(value: a, child: Text(a)),
+          ],
+          onChanged: governorate == null
+              ? null
+              : (value) => setState(() => area = value),
         ),
         TextField(
           controller: address,
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Delivery address'),
+          decoration: const InputDecoration(
+            labelText: 'Street, building and apartment',
+          ),
         ),
         if (d.addresses.isNotEmpty)
           Wrap(
@@ -1558,7 +1611,10 @@ class _CheckoutState extends State<_Checkout> {
               for (final x in d.addresses)
                 ActionChip(
                   label: Text(x, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onPressed: () => setState(() => address.text = x),
+                  onPressed: () => setState(() {
+                    // Older saved addresses are free text. Confirm area separately.
+                    address.text = x;
+                  }),
                 ),
             ],
           ),
@@ -1634,7 +1690,7 @@ class _CheckoutState extends State<_Checkout> {
                           sum,
                         )
                         ..address = method(store) == 'Home delivery'
-                            ? address.text.trim()
+                            ? deliveryAddress!
                             : '',
                     );
                   }

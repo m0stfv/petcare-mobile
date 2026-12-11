@@ -21,6 +21,19 @@ class OwnerSession {
   String city;
   Uint8List? profilePhoto;
   final List<OwnerPet> pets = [];
+  final List<OwnerPet> archivedPets = [];
+
+  bool archivePet(OwnerPet pet) {
+    if (!pets.remove(pet)) return false;
+    archivedPets.add(pet);
+    return true;
+  }
+
+  bool restorePet(OwnerPet pet) {
+    if (!archivedPets.remove(pet)) return false;
+    pets.add(pet);
+    return true;
+  }
 
   String get firstName => name.trim().isEmpty
       ? 'Pet lover'
@@ -39,6 +52,7 @@ class OwnerSession {
     'city': city,
     'profilePhoto': profilePhoto == null ? null : base64Encode(profilePhoto!),
     'pets': pets.map((pet) => pet.toJson()).toList(),
+    'archivedPets': archivedPets.map((pet) => pet.toJson()).toList(),
   };
 
   factory OwnerSession.fromJson(Map<String, dynamic> json) {
@@ -55,6 +69,14 @@ class OwnerSession {
     if (pets is List) {
       session.pets.addAll(
         pets.whereType<Map>().map(
+          (pet) => OwnerPet.fromJson(Map<String, dynamic>.from(pet)),
+        ),
+      );
+    }
+    final archived = json['archivedPets'];
+    if (archived is List) {
+      session.archivedPets.addAll(
+        archived.whereType<Map>().map(
           (pet) => OwnerPet.fromJson(Map<String, dynamic>.from(pet)),
         ),
       );

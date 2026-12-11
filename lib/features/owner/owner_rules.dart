@@ -33,5 +33,23 @@ class OwnerPreviewRules {
         (end == null || !target.isAfter(careDay(end)));
   }
 
+  // Limited synthetic delivery coverage, not real seller service areas.
+  static const Map<String, List<String>> deliveryAreas = {
+    'Cairo': ['Nasr City', 'Heliopolis', 'New Cairo', 'Maadi', 'Badr'],
+    'Giza': ['Dokki', 'Mohandessin', 'Haram', '6th of October', 'Sheikh Zayed'],
+  };
+
+  static String? structuredAddress(
+    String? governorate,
+    String? area,
+    String details,
+  ) {
+    if (!(deliveryAreas[governorate]?.contains(area) ?? false) ||
+        details.trim().isEmpty) {
+      return null;
+    }
+    return '${details.trim()}, $area, $governorate';
+  }
+
   static bool publicListing(String status) => status == 'Available';
 }

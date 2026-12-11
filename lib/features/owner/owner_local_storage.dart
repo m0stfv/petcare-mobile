@@ -86,6 +86,9 @@ class _LocalWorkspace {
     owner.session.pets
       ..clear()
       ..addAll(session.pets);
+    owner.session.archivedPets
+      ..clear()
+      ..addAll(session.archivedPets);
     owner._selectedPet = 0;
     owner._demo.change(() => _copyDemo6(owner._demo, demo));
     demo.dispose();
@@ -331,6 +334,7 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
   // Keep detached pet references for historical bookings without restoring ownership.
   final pets = <OwnerPet>{
     ...s.pets,
+    ...s.archivedPets,
     ...d.records.keys,
     ...d.reminders.keys,
     ...d.weights.keys,
@@ -389,6 +393,7 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
     'profilePhoto': _bytes6(s.profilePhoto),
     'pets': pets.map(_pet6).toList(),
     'activePets': s.pets.map(pets.indexOf).toList(),
+    'archivedPets': s.archivedPets.map(pets.indexOf).toList(),
     'records': [
       for (final p in pets) (d.records[p] ?? []).map(_care6).toList(),
     ],
@@ -477,6 +482,9 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
   final d = _OwnerDemo();
   final pets = _list6(m['pets']).map((v) => _readPet6(_map6(v))).toList();
   s.pets.addAll(_list6(m['activePets']).map((i) => pets[i as int]));
+  s.archivedPets.addAll(
+    _list6(m['archivedPets'] ?? []).map((i) => pets[i as int]),
+  );
   for (var i = 0; i < pets.length; i++) {
     final p = pets[i];
     d.records[p] = _list6(m['records'][i])

@@ -1861,6 +1861,19 @@ class _ListingFormState extends State<_ListingForm> {
 
   void save() {
     final n = int.tryParse(fee.text);
+    if (widget.adoption &&
+        sourcePet != null &&
+        (!widget.flows.session.pets.contains(sourcePet) ||
+            widget.flows.d.adoption.any(
+              (a) =>
+                  a.sourcePet == sourcePet &&
+                  !['Adopted', 'Rejected', 'Closed'].contains(a.status),
+            ))) {
+      setState(
+        () => error = 'This pet already has an active adoption listing or is no longer active.',
+      );
+      return;
+    }
     if ([name, area, details].any((c) => c.text.trim().isEmpty) ||
         widget.adoption &&
             (photos.isEmpty ||
@@ -2277,6 +2290,26 @@ class _ListingDetail extends StatelessWidget {
             )) {
               return;
             }
+            if (!context.mounted ||
+                a.transferred ||
+                !a.ownerConfirmed ||
+                !a.adopterConfirmed ||
+                !['Out for delivery', 'Ready for pickup'].contains(a.status)) {
+              return;
+            }
+            if (a.mine &&
+                a.sourcePet != null &&
+                d.bookings.any(
+                  (b) =>
+                      b.pet == a.sourcePet &&
+                      ['Pending', 'Approved'].contains(b.status),
+                )) {
+              flows.notice(
+                context,
+                'Complete or cancel active appointments before handover.',
+              );
+              return;
+            }
             d.change(() {
               a.status = 'Adopted';
               if (!a.mine && !a.transferred) {
@@ -2298,20 +2331,22 @@ class _ListingDetail extends StatelessWidget {
                       .add(
                         _Care(
                           'Previous owner vaccination information',
-                          'Vaccinations',
+                          'Documents',
                           DateTime.now(),
-                          '${a.vaccinations} · Date not verified',
+                          '${a.vaccinations} · Imported summary, vaccination date not verified',
                         ),
                       );
                 }
                 a.transferred = true;
               } else if (a.mine && a.sourcePet != null) {
                 final p = a.sourcePet!;
+                final selected = flows.owner.pet;
                 flows.session.pets.remove(p);
-                d.records.remove(p);
-                d.reminders.remove(p);
-                d.weights.remove(p);
-                d.scans.remove(p);
+                // Preserve historical records without restoring former ownership.
+                final index = flows.session.pets.indexOf(selected ?? p);
+                flows.owner._selectedPet = index < 0 ? 0 : index;
+                a.transferred = true;
+              } else {
                 a.transferred = true;
               }
             }, 'Demo adoption completed');
