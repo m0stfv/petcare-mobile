@@ -162,6 +162,8 @@ class _Listing {
     this.mine = false,
     this.photo,
   });
+  String id = OwnerLocalAccountStore.newLocalId();
+  String get noticeTarget => '${kind == 'Adoption' ? 'adoption' : 'lost'}:$id';
   final String name, species, area, details, kind;
   final bool mine;
   final Uint8List? photo;
@@ -493,6 +495,18 @@ class _OwnerFlows {
             reportBookingId: reportBookingId,
           ),
   );
+  Future<void> visitReport(OwnerPet pet, _Care report) async {
+    final theme = _ownerTheme4(owner.context);
+    await Navigator.of(owner.context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => Theme(
+          data: theme,
+          child: _VisitReportDetailsA(pet: pet, report: report),
+        ),
+      ),
+    );
+  }
+
   Future<void> calendar() => page('Pet calendar', _Calendar5(flows: this));
   Future<void> clinics() =>
       page('Find a veterinarian', _ClinicList(flows: this));

@@ -1,42 +1,77 @@
 part of 'owner_home_screen.dart';
 
 // A single-device DEMO workspace, not an authenticated account.
-// Local JSON is not encrypted; use synthetic data only.
+// Local JSON and binary attachments are not encrypted.
 class _LocalWorkspace {
   _LocalWorkspace(this.owner);
   final _OwnerHomeScreenState owner;
   bool enabled = false;
+  bool blocked = false;
   String error = '';
   Future<void> _queue = Future<void>.value();
+
   Future<File> _file() async {
+    final id = owner.session.id;
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
+      throw const FormatException('Invalid local workspace identifier.');
+    }
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
-    final rawId = owner.session.id.isEmpty ? 'default' : owner.session.id;
-    final safeId = rawId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    return File(
-      '${dir.path}${Platform.pathSeparator}petcare-demo-v6-$safeId.json',
-    );
+    return File('${dir.path}${Platform.pathSeparator}petcare-demo-v6-$id.json');
+  }
+
+  OwnerLocalFiles _attachments(File file) =>
+      OwnerLocalFiles(Directory('${file.path}.files'));
+
+  Future<Map<String, dynamic>> _read(File file, {bool legacy = false}) async {
+    if (await file.length() > 64 * 1024 * 1024) {
+      throw StateError('Workspace too large');
+    }
+    final raw = _map6(jsonDecode(await file.readAsString()));
+    if (!OwnerLocalFiles.matchesAccount(
+      raw,
+      owner.session.id,
+      owner.session.email,
+      legacy: legacy,
+    )) {
+      throw const FormatException('Workspace belongs to another profile.');
+    }
+    return _attachments(file).hydrate(raw);
   }
 
   Future<void> schedule() {
-    if (!enabled) return Future<void>.value();
-    String snapshot;
+    if (!enabled || blocked) return Future<void>.value();
+    Map<String, dynamic> snapshot;
     try {
-      snapshot = jsonEncode(_snapshot6(owner.session, owner._demo));
+      // Capture the current values before waiting for an earlier write.
+      snapshot = _map6(
+        jsonDecode(jsonEncode(_snapshot6(owner.session, owner._demo))),
+      );
     } catch (_) {
       error = 'Could not encode the demo workspace.';
       return Future<void>.value();
     }
     _queue = _queue.then((_) async {
       try {
-        final f = await _file();
-        final temp = File('${f.path}.tmp');
-        if (utf8.encode(snapshot).length > 64 * 1024 * 1024) {
+        final file = await _file();
+        final files = _attachments(file);
+        final committed = await files.externalize(snapshot);
+        final encoded = jsonEncode(committed);
+        if (utf8.encode(encoded).length > 64 * 1024 * 1024) {
           throw StateError('Demo storage exceeds 64 MB');
         }
-        await temp.writeAsString(snapshot, flush: true);
-        await temp.rename(f.path);
+        if (encoded.contains('"blobSha256"')) {
+          await OwnerLocalFiles.preserveInlineBackup(file);
+        }
+        final temp = File('${file.path}.tmp');
+        await temp.writeAsString(encoded, flush: true);
+        await temp.rename(file.path);
         error = '';
+        try {
+          await files.prune(committed);
+        } catch (_) {
+          // Saving succeeded; unused attachments can be cleaned later.
+        }
       } catch (_) {
         error = 'Could not save the local workspace. Check device storage.';
       }
@@ -46,43 +81,66 @@ class _LocalWorkspace {
 
   Future<void> restoreIfExists() async {
     final file = await _file();
-    if (!await file.exists() && owner.session.pets.isEmpty) {
-      // One-time import of the older single-workspace preview file.
-      final directory = await getApplicationSupportDirectory();
-      final legacy = File(
-        '${directory.path}${Platform.pathSeparator}petcare-demo-v6.json',
-      );
-      if (await legacy.exists()) {
-        await legacy.copy(file.path);
-      }
+    if (await file.exists()) {
+      await restore();
+      return;
     }
-    if (await file.exists()) await restore();
+    // Never import an anonymous or foreign single-workspace file.
+    if (owner.session.pets.isNotEmpty) return;
+    final legacy = File(
+      '${file.parent.path}${Platform.pathSeparator}petcare-demo-v6.json',
+    );
+    if (!await legacy.exists()) return;
+    try {
+      final raw = await _read(legacy, legacy: true);
+      final (session, demo) = _decode6(raw);
+      if (!owner.mounted) {
+        demo.dispose();
+        return;
+      }
+      // Commit a validated copy before moving the legacy file to a backup.
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString(jsonEncode(raw), flush: true);
+      await temporary.rename(file.path);
+      if (!owner.mounted) {
+        demo.dispose();
+        return;
+      }
+      _apply(session, demo);
+      await legacy.rename(
+        '${legacy.path}.migrated-${OwnerLocalAccountStore.newLocalId()}.bak',
+      );
+    } catch (_) {
+      // Unclaimed legacy data remains untouched; do not adopt its identity.
+    }
   }
 
   Future<void> restore() async {
     await _queue;
-    final f = await _file();
-    if (!await f.exists()) throw StateError('No saved workspace');
-    if (await f.length() > 64 * 1024 * 1024) {
-      throw StateError('Workspace too large');
+    final file = await _file();
+    if (!await file.exists()) throw StateError('No saved workspace');
+    try {
+      final raw = await _read(file);
+      final (session, demo) = _decode6(raw);
+      if (!owner.mounted) {
+        demo.dispose();
+        return;
+      }
+      _apply(session, demo);
+      blocked = false;
+      error = '';
+    } catch (_) {
+      blocked = true;
+      enabled = false;
+      error = 'Saved workspace could not be restored. The original file is protected.';
+      rethrow;
     }
-    final raw = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-    final (session, demo) = _decode6(raw);
-    if (!owner.mounted) {
-      demo.dispose();
-      return;
-    }
+  }
+
+  void _apply(OwnerSession session, _OwnerDemo demo) {
     enabled = false;
-    if (session.id.isNotEmpty) owner.session.id = session.id;
-    if (session.email.isNotEmpty) owner.session.email = session.email;
-    if (session.phone.isNotEmpty) owner.session.phone = session.phone;
-    owner.session.name = session.name;
-    owner.session.country = session.country;
-    owner.session.city = session.city;
-    owner.session.profilePhoto ??= session.profilePhoto;
-    if (session.profilePhoto != null) {
-      owner.session.profilePhoto = session.profilePhoto;
-    }
+    // The account store owns identity and profile fields. A workspace only
+    // restores its pet-related data, never the current account's identity.
     owner.session.pets
       ..clear()
       ..addAll(session.pets);
@@ -98,10 +156,15 @@ class _LocalWorkspace {
   Future<void> clear() async {
     enabled = false;
     await _queue;
-    final f = await _file();
-    if (await f.exists()) await f.delete();
-    final temp = File('${f.path}.tmp');
+    final file = await _file();
+    if (await file.exists()) await file.delete();
+    final temp = File('${file.path}.tmp');
     if (await temp.exists()) await temp.delete();
+    final files = _attachments(file).directory;
+    if (await files.exists()) await files.delete(recursive: true);
+    final backup = File('${file.path}.before-attachments.bak');
+    if (await backup.exists()) await backup.delete();
+    blocked = false;
     error = '';
   }
 }
@@ -154,6 +217,8 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
         'Your Pet Owner preview data is saved automatically for this local profile on this device. This file is not encrypted and is not secure account storage. Use demo data only.',
       ),
       _gap(),
+      if (w.error.isNotEmpty)
+        Text(w.error, style: const TextStyle(color: _rust)),
       Text(
         w.enabled
             ? 'Automatic local saving is enabled.'
@@ -161,7 +226,7 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
       ),
       _gap(),
       FilledButton(
-        onPressed: busy
+        onPressed: busy || w.blocked
             ? null
             : () async {
                 if (!await widget.owner._flows.confirm(
@@ -345,6 +410,7 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
   }.toList();
   final listings = [...d.adoption, ...d.lost];
   Map<String, dynamic> listing(_Listing a) => {
+    'id': a.id,
     'name': a.name,
     'species': a.species,
     'area': a.area,
@@ -569,6 +635,7 @@ Map<String, dynamic> _snapshot6(OwnerSession s, _OwnerDemo d) {
             mine: a['mine'],
             photo: _readBytes6(a['photo']),
           )
+          ..id = a['id'] as String? ?? OwnerLocalAccountStore.newLocalId()
           ..status = a['status']
           ..observedAt = _optionalDate6(a['observed'])
           ..markings = a['markings']

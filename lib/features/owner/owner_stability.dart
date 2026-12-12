@@ -75,6 +75,8 @@ class _Notice6 {
   final String? target;
   final DateTime date;
   String get category {
+    if (target?.startsWith('adoption:') ?? false) return 'Adoption';
+    if (target?.startsWith('lost:') ?? false) return 'Lost & found';
     final v = text.toLowerCase();
     if (v.contains('appointment') ||
         v.contains('booking') ||
@@ -97,6 +99,14 @@ void _openNotice6(_OwnerFlows f, _Notice6 n) {
   if (n.category == 'Bookings') {
     for (final b in f.d.bookings) {
       if (b.id == n.target) {
+        if (n.text == 'Demo visit report available') {
+          for (final report in f.d.records[b.pet] ?? <_Care>[]) {
+            if (report.isVisitReport && report.reportBookingId == b.id) {
+              f.visitReport(b.pet, report);
+              return;
+            }
+          }
+        }
         f.booking(b);
         return;
       }
@@ -115,12 +125,33 @@ void _openNotice6(_OwnerFlows f, _Notice6 n) {
     return;
   }
   if (n.category == 'Adoption') {
+    for (final listing in f.d.adoption) {
+      if (listing.noticeTarget == n.target) {
+        f.listing(listing);
+        return;
+      }
+    }
     f.listings(true);
     return;
   }
   if (n.category == 'Lost & found') {
+    for (final listing in f.d.lost) {
+      if (listing.noticeTarget == n.target) {
+        f.listing(listing);
+        return;
+      }
+    }
     f.listings(false);
     return;
+  }
+  for (final entry in f.d.records.entries) {
+    if (entry.value.any((record) => 'care:${record.id}' == n.target)) {
+      final record = entry.value.firstWhere(
+        (record) => 'care:${record.id}' == n.target,
+      );
+      f.records(entry.key, initial: record.type);
+      return;
+    }
   }
   f.calendar();
 }
@@ -317,25 +348,33 @@ class _PersonalInformationForm6State extends State<_PersonalInformationForm6> {
       _error = '';
     });
     final session = widget.owner.session;
-    session.name = _name.text.trim();
-    session.email = email;
-    session.phone = _phone.text.trim();
-    session.country = 'Egypt';
-    session.city = [
-      _city.text.trim(),
-      if (_city.text.trim() != _governorate) _governorate!,
-    ].join(', ');
-    session.profilePhoto = _photo;
-    widget.owner._workspace.schedule();
+    final candidate = OwnerSession.fromJson(session.toJson())
+      ..name = _name.text.trim()
+      ..email = email
+      ..phone = _phone.text.trim()
+      ..country = 'Egypt'
+      ..city = [
+        _city.text.trim(),
+        if (_city.text.trim() != _governorate) _governorate!,
+      ].join(', ')
+      ..profilePhoto = _photo;
 
     try {
-      await OwnerLocalAccountStore.activate(session);
+      await OwnerLocalAccountStore.saveSession(candidate);
+      session
+        ..name = candidate.name
+        ..email = candidate.email
+        ..phone = candidate.phone
+        ..country = candidate.country
+        ..city = candidate.city
+        ..profilePhoto = candidate.profilePhoto;
+      await widget.owner._workspace.schedule();
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = 'Could not save your changes on this device. Try again.';
+          _error = 'Could not save changes. Check storage or use an email not already linked to another local profile.';
         });
       }
     }

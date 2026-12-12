@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/router/app_routes.dart';
 import 'owner_session.dart';
 import 'owner_local_account_store.dart';
+import 'owner_local_files.dart';
 import 'owner_rules.dart';
 
 part 'owner_frontend.dart';
@@ -70,10 +71,15 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       _restoringLocalWorkspace = false;
     }
     if (!mounted) return;
+    if (_workspace.blocked) {
+      setState(() {});
+      return;
+    }
     _workspace.enabled = true;
     await _workspace.schedule();
+    if (!mounted) return;
     try {
-      await OwnerLocalAccountStore.saveSession(session, activate: true);
+      await OwnerLocalAccountStore.saveSession(session);
     } catch (error) {
       debugPrint('PetCare local profile save: $error');
     }
@@ -83,7 +89,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
     if (mounted) {
       setState(() {});
       _workspace.schedule();
-      if (!_restoringLocalWorkspace) {
+      if (!_restoringLocalWorkspace && !_workspace.blocked) {
         unawaited(
           OwnerLocalAccountStore.saveSession(session).catchError((error) {
             debugPrint('PetCare local profile auto-save: $error');
@@ -756,6 +762,8 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                 key: ValueKey('owner-tab-$_tab'),
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
                 children: [
+                  if (_workspace.blocked)
+                    _status5('Local workspace protected', _workspace.error),
                   switch (_tab) {
                     0 => _home(),
                     1 => _services(),

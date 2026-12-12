@@ -1119,8 +1119,15 @@ void _settings5(_OwnerHomeScreenState o) => o._open(
       ),
     ),
     _item('Sign out', 'End this preview session', Icons.logout, () async {
-      await OwnerLocalAccountStore.signOut();
-      if (o.mounted) o.context.go(AppRoutes.signIn);
+      await o._workspace.schedule();
+      try {
+        await OwnerLocalAccountStore.signOut();
+        if (o.mounted) o.context.go(AppRoutes.signIn);
+      } catch (_) {
+        if (o.mounted) {
+          o._flows.notice(o.context, 'Could not sign out. Please try again.');
+        }
+      }
     }),
   ]),
 );

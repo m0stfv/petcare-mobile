@@ -70,6 +70,16 @@ void main() {
       expect(find.text('Clinic report (demo) · Read only'), findsOneWidget);
       expect(find.byTooltip('Edit Visit · General checkup'), findsNothing);
       expect(find.byTooltip('Delete Visit · General checkup'), findsNothing);
+      // Return from report, records, booking, and clinic routes to the shell.
+      final notification = find.byTooltip('Notifications');
+      for (var i = 0; i < 8 && notification.evaluate().isEmpty; i++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tapVisible(tester, notification);
+      await tapVisible(tester, find.text('Demo visit report available'));
+      expect(find.text('Visit report details'), findsOneWidget);
+      expect(find.text('Clinic report (demo) · Read only'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

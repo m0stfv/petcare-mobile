@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import 'owner_session.dart';
+import 'owner_local_files.dart';
 
 /// Device-only demo account storage. It is not authentication and is not encrypted.
 class OwnerLocalAccountStore {
@@ -70,6 +71,24 @@ class OwnerLocalAccountStore {
     return File('${directory.path}${Platform.pathSeparator}$_fileName');
   }
 
+  static Future<OwnerLocalFiles> _attachments(String id) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
+      throw const FormatException('Invalid local account identifier.');
+    }
+    final file = await _file();
+    return OwnerLocalFiles(Directory('${file.path}.files/$id'));
+  }
+
+  static Future<OwnerSession> _decodeAccount(String id, Map raw) async {
+    final data = Map<String, dynamic>.from(raw);
+    if (data['id'] != id) {
+      throw const FormatException('Local account identity mismatch.');
+    }
+    return OwnerSession.fromJson(
+      _memoryJson != null ? data : await (await _attachments(id)).hydrate(data),
+    );
+  }
+
   static Map<String, dynamic> _emptyStore() => {
     'version': 1,
     'activeId': null,
@@ -110,6 +129,9 @@ class OwnerLocalAccountStore {
       return;
     }
     final file = await _file();
+    if (encoded.contains('"blobSha256"')) {
+      await OwnerLocalFiles.preserveInlineBackup(file);
+    }
     final temporary = File('${file.path}.tmp');
     await temporary.writeAsString(encoded, flush: true);
     await temporary.rename(file.path);
@@ -126,11 +148,12 @@ class OwnerLocalAccountStore {
 
       final store = await _readStore();
       final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
-      for (final value in accounts.values) {
+      for (final entry in accounts.entries) {
+        final value = entry.value;
         if (value is Map) {
           final account = Map<String, dynamic>.from(value);
           if (normalizeEmail(account['email'] as String? ?? '') == normalized) {
-            return OwnerSession.fromJson(account);
+            return _decodeAccount(entry.key, account);
           }
         }
       }
@@ -150,21 +173,52 @@ class OwnerLocalAccountStore {
     final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
     final value = accounts[activeId];
     if (value is! Map) return null;
-    return OwnerSession.fromJson(Map<String, dynamic>.from(value));
+    return _decodeAccount(activeId, value);
   });
 
   static Future<void> saveSession(
     OwnerSession session, {
     bool activate = false,
-  }) => _serialized(() async {
+  }) {
     if (session.id.isEmpty) session.id = newLocalId();
-    final store = await _readStore();
-    final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
-    accounts[session.id] = session.toJson();
-    store['accounts'] = accounts;
-    if (activate) store['activeId'] = session.id;
-    await _writeStore(store);
-  });
+    final snapshot = OwnerSession.fromJson(session.toJson());
+    return _serialized(() async {
+      final store = await _readStore();
+      final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
+      final email = normalizeEmail(snapshot.email);
+      for (final entry in accounts.entries) {
+        final value = entry.value;
+        if (entry.key != snapshot.id &&
+            value is Map &&
+            email.isNotEmpty &&
+            normalizeEmail(value['email'] as String? ?? '') == email) {
+          throw const FormatException(
+            'Email belongs to another local profile.',
+          );
+        }
+      }
+      final previous = accounts[snapshot.id];
+      if (previous is Map && previous['id'] != snapshot.id) {
+        throw const FormatException('Local account identity mismatch.');
+      }
+      final files = _memoryJson == null
+          ? await _attachments(snapshot.id)
+          : null;
+      final data = snapshot.toJson();
+      final committed = files == null ? data : await files.externalize(data);
+      accounts[snapshot.id] = committed;
+      store['accounts'] = accounts;
+      if (activate) store['activeId'] = snapshot.id;
+      await _writeStore(store);
+      if (files != null) {
+        try {
+          await files.prune(committed);
+        } catch (_) {
+          // The committed account is valid; unused files can be cleaned later.
+        }
+      }
+    });
+  }
 
   static Future<void> activate(OwnerSession session) =>
       saveSession(session, activate: true);

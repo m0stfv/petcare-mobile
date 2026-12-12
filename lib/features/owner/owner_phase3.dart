@@ -1031,10 +1031,14 @@ class _CareScreenState extends State<_CareScreen> {
                     r.type == 'Vaccinations' &&
                     r.nextDose != null)
                   OutlinedButton(
-                    onPressed: () => widget.data.change(() {
-                      r.remindNext = true;
-                      _syncMedical6(widget.data, widget.pet, r);
-                    }, 'Vaccination reminder saved'),
+                    onPressed: () => widget.data.change(
+                      () {
+                        r.remindNext = true;
+                        _syncMedical6(widget.data, widget.pet, r);
+                      },
+                      'Vaccination reminder saved',
+                      'care:${r.id}',
+                    ),
                     child: const Text('Add reminder'),
                   ),
               ]),
@@ -1914,15 +1918,17 @@ class _ListingFormState extends State<_ListingForm> {
           ..markings = markings.text.trim()
           ..foundSituation = foundSituation;
     a.additionalPhotos.addAll(photos.skip(1));
-    widget.flows.d.change(() {
-      (widget.adoption ? widget.flows.d.adoption : widget.flows.d.lost).insert(
-        0,
-        a,
-      );
-      if (widget.adoption) {
-        a.status = 'Pending review';
-      }
-    }, 'Demo listing saved');
+    widget.flows.d.change(
+      () {
+        (widget.adoption ? widget.flows.d.adoption : widget.flows.d.lost)
+            .insert(0, a);
+        if (widget.adoption) {
+          a.status = 'Pending review';
+        }
+      },
+      'Demo listing saved',
+      a.noticeTarget,
+    );
     Navigator.pop(context);
   }
 
@@ -2213,27 +2219,40 @@ class _ListingDetail extends StatelessWidget {
         if (a.mine && a.status == 'Pending review')
           _primary(
             'Simulate listing approval (demo)',
-            () =>
-                d.change(() => a.status = 'Available', 'Demo listing approved'),
+            () => d.change(
+              () => a.status = 'Available',
+              'Demo listing approved',
+              a.noticeTarget,
+            ),
           ),
         if (a.mine && a.status == 'Available')
           OutlinedButton(
-            onPressed: () => d.change(() {
-              a.requestNote = 'Sample adopter request';
-              a.status = 'Requested';
-              a.method = a.pickup ? 'Self pickup' : 'Owner delivery';
-            }, 'Demo request received'),
+            onPressed: () => d.change(
+              () {
+                a.requestNote = 'Sample adopter request';
+                a.status = 'Requested';
+                a.method = a.pickup ? 'Self pickup' : 'Owner delivery';
+              },
+              'Demo request received',
+              a.noticeTarget,
+            ),
             child: const Text('Simulate incoming request (demo)'),
           ),
         if (a.status == 'Requested') ...[
           _primary(
             a.mine ? 'Approve request' : 'Simulate owner approval (demo)',
-            () =>
-                d.change(() => a.status = 'Approved', 'Demo adoption approved'),
+            () => d.change(
+              () => a.status = 'Approved',
+              'Demo adoption approved',
+              a.noticeTarget,
+            ),
           ),
           OutlinedButton(
-            onPressed: () =>
-                d.change(() => a.status = 'Rejected', 'Demo adoption declined'),
+            onPressed: () => d.change(
+              () => a.status = 'Rejected',
+              'Demo adoption declined',
+              a.noticeTarget,
+            ),
             child: const Text('Decline request (demo)'),
           ),
         ],
@@ -2310,46 +2329,50 @@ class _ListingDetail extends StatelessWidget {
               );
               return;
             }
-            d.change(() {
-              a.status = 'Adopted';
-              if (!a.mine && !a.transferred) {
-                final p = OwnerPet(
-                  name: a.name,
-                  species: a.species,
-                  breed: a.breed,
-                  age: a.age,
-                  gender: a.gender,
-                  neutered: a.neutered,
-                  conditions: [],
-                  notes: a.shareHealth ? a.health : '',
-                  photo: a.photo,
-                );
-                flows.session.pets.add(p);
-                if (a.shareHealth && a.vaccinations.isNotEmpty) {
-                  d
-                      .care(p, false)
-                      .add(
-                        _Care(
-                          'Previous owner vaccination information',
-                          'Documents',
-                          DateTime.now(),
-                          '${a.vaccinations} · Imported summary, vaccination date not verified',
-                        ),
-                      );
+            d.change(
+              () {
+                a.status = 'Adopted';
+                if (!a.mine && !a.transferred) {
+                  final p = OwnerPet(
+                    name: a.name,
+                    species: a.species,
+                    breed: a.breed,
+                    age: a.age,
+                    gender: a.gender,
+                    neutered: a.neutered,
+                    conditions: [],
+                    notes: a.shareHealth ? a.health : '',
+                    photo: a.photo,
+                  );
+                  flows.session.pets.add(p);
+                  if (a.shareHealth && a.vaccinations.isNotEmpty) {
+                    d
+                        .care(p, false)
+                        .add(
+                          _Care(
+                            'Previous owner vaccination information',
+                            'Documents',
+                            DateTime.now(),
+                            '${a.vaccinations} · Imported summary, vaccination date not verified',
+                          ),
+                        );
+                  }
+                  a.transferred = true;
+                } else if (a.mine && a.sourcePet != null) {
+                  final p = a.sourcePet!;
+                  final selected = flows.owner.pet;
+                  flows.session.pets.remove(p);
+                  // Preserve historical records without restoring former ownership.
+                  final index = flows.session.pets.indexOf(selected ?? p);
+                  flows.owner._selectedPet = index < 0 ? 0 : index;
+                  a.transferred = true;
+                } else {
+                  a.transferred = true;
                 }
-                a.transferred = true;
-              } else if (a.mine && a.sourcePet != null) {
-                final p = a.sourcePet!;
-                final selected = flows.owner.pet;
-                flows.session.pets.remove(p);
-                // Preserve historical records without restoring former ownership.
-                final index = flows.session.pets.indexOf(selected ?? p);
-                flows.owner._selectedPet = index < 0 ? 0 : index;
-                a.transferred = true;
-              } else {
-                a.transferred = true;
-              }
-            }, 'Demo adoption completed');
+              },
+              'Demo adoption completed',
+              a.noticeTarget,
+            );
           }),
         ],
         if (a.status == 'Approved' ||
@@ -2383,6 +2406,7 @@ class _ListingDetail extends StatelessWidget {
               d.change(
                 () => a.activity.add('Sighting: ${v.join(' · ')}'),
                 'Demo sighting saved',
+                a.noticeTarget,
               );
             }
           }),
@@ -2399,6 +2423,7 @@ class _ListingDetail extends StatelessWidget {
                     'Demo ownership claim submitted for review',
                   ),
                   'Demo claim submitted',
+                  a.noticeTarget,
                 );
               }
             },
@@ -2442,6 +2467,7 @@ class _ListingDetail extends StatelessWidget {
             d.change(
               () => a.activity.add('Report: ${v[0]}'),
               'Demo report saved',
+              a.noticeTarget,
             );
           }
         },
@@ -2573,14 +2599,18 @@ class _AdoptRequestState extends State<_AdoptRequest> {
         if (a.status != 'Available' || a.mine) {
           return;
         }
-        widget.flows.d.change(() {
-          a.status = 'Requested';
-          a.requestNote =
-              '$home · $experience · Other pets: $otherPets\n${notes.text.trim()}';
-          a.method = method;
-          a.address = method == 'Owner delivery' ? address.text.trim() : '';
-          a.phone = method == 'Owner delivery' ? phone.text.trim() : '';
-        }, 'Demo adoption request sent');
+        widget.flows.d.change(
+          () {
+            a.status = 'Requested';
+            a.requestNote =
+                '$home · $experience · Other pets: $otherPets\n${notes.text.trim()}';
+            a.method = method;
+            a.address = method == 'Owner delivery' ? address.text.trim() : '';
+            a.phone = method == 'Owner delivery' ? phone.text.trim() : '';
+          },
+          'Demo adoption request sent',
+          a.noticeTarget,
+        );
         Navigator.pop(context);
       }),
     ]);
