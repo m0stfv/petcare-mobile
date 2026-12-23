@@ -95,3 +95,12 @@ key.properties
 .venv/
 __pycache__/
 node_modules/
+
+# Backend private files
+backend/secrets/
+backend/certs/
+backend/dist/
+backend/src/generated/
+backend/ai-service/models/
+*.ai-backup
+*.p12
