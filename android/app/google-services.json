@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "736889639403",
+    "project_id": "petcare-mobile-254c2",
+    "storage_bucket": "petcare-mobile-254c2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:736889639403:android:03a1cdd257ef60928009ae",
+        "android_client_info": {
+          "package_name": "com.petcare.petcare"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "736889639403-ukq091laq966fh1d380ms7n3ldtfe2i5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.petcare.petcare",
+            "certificate_hash": "73886a56dee60eefa2f9a950182f27bd1a80f705"
+          }
+        },
+        {
+          "client_id": "736889639403-ojfkcofdrve37kgqe18dmhcbju2cmt5m.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC38vV-AWyna6N7KyPZAM9Mvbr-uPkdIL8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "736889639403-ojfkcofdrve37kgqe18dmhcbju2cmt5m.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

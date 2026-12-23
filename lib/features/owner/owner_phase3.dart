@@ -39,14 +39,23 @@ Widget _demoPhoto(
             color: _soft,
             child: Icon(icon, color: _rust, size: 36),
           )
-        : Image.asset(
-            'assets/owner_photos/$key.jpg',
-            fit: fit,
-            alignment: alignment,
-            cacheWidth: 650,
-            errorBuilder: (_, _, _) => ColoredBox(
-              color: _soft,
-              child: Icon(icon, color: _rust, size: 36),
+        : LayoutBuilder(
+            builder: (context, constraints) => Image.asset(
+              'assets/owner_photos/$key.jpg',
+              fit: fit,
+              alignment: alignment,
+              cacheWidth:
+                  (constraints.maxWidth.isFinite
+                          ? constraints.maxWidth *
+                                MediaQuery.devicePixelRatioOf(context)
+                          : 650.0)
+                      .round()
+                      .clamp(96, 1000)
+                      .toInt(),
+              errorBuilder: (_, _, _) => ColoredBox(
+                color: _soft,
+                child: Icon(icon, color: _rust, size: 36),
+              ),
             ),
           ),
   ),
@@ -66,6 +75,49 @@ Widget _photoCredits() => FutureBuilder<String>(
     const Text('Missing photos use neutral icons.'),
   ]),
 );
+Widget _cartAction(_OwnerFlows f) => f.live(
+  (context) => Padding(
+    padding: const EdgeInsets.only(right: 4),
+    child: IconButton(
+      tooltip: 'Cart (${f.d.count})',
+      onPressed: f.cart,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(5),
+            child: Icon(Icons.shopping_cart_outlined, color: _rust),
+          ),
+          if (f.d.count > 0)
+            Positioned(
+              top: -3,
+              right: -5,
+              child: Container(
+                key: const Key('owner_cart_badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                constraints: const BoxConstraints(minWidth: 18),
+                decoration: BoxDecoration(
+                  color: _rust,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white),
+                ),
+                child: Text(
+                  f.d.count > 99 ? '99+' : '${f.d.count}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  ),
+);
+
 Widget _productGrid(_OwnerFlows f, List<_Product> items) => _column([
   for (var i = 0; i < items.length; i += 2)
     Padding(
@@ -134,6 +186,8 @@ Widget _productCard(_OwnerFlows f, _Product p) => _box(
         style: const TextStyle(fontWeight: FontWeight.w700, color: _ink),
       ),
     ),
+    if (p.optionLabel.isNotEmpty)
+      Text(p.optionLabel, style: const TextStyle(color: _muted, fontSize: 11)),
     Row(
       children: [
         Expanded(
@@ -195,16 +249,11 @@ class _StoreLandingState extends State<_StoreLanding> {
               f.session.location.isEmpty
                   ? 'Everyday essentials'
                   : 'Deliver to ${f.session.location}',
-              serif: true,
             ),
           ),
           _roundAction(Icons.favorite_border, 'Favorites', f.favorites),
           const SizedBox(width: 5),
-          _roundAction(
-            Icons.shopping_cart_outlined,
-            'Cart (${f.d.count})',
-            f.cart,
-          ),
+          _cartAction(f),
         ],
       ),
       _searchBox('Search food, toys and essentials', f.catalog),
@@ -217,7 +266,7 @@ class _StoreLandingState extends State<_StoreLanding> {
             store,
             'Sample store · Browse products',
             Icons.storefront_outlined,
-            () => f.page(store, _StoreProfile5(flows: f, store: store)),
+            () => f.storeProfile(store),
           ),
       ] else ...[
         _box(
@@ -298,167 +347,363 @@ class _ProductDetail extends StatefulWidget {
 
 class _ProductDetailState extends State<_ProductDetail> {
   int qty = 1;
-  late String variant = widget.product.variant;
-  List<(String, int)> get options {
+  late _Product selected = _initialProduct();
+  _Product _initialProduct() {
     final p = widget.product;
-    return switch (p.name) {
-      'Premium adult dog food' => [
-        ('1 kg', 280),
-        ('4 kg', 950),
-        ('10 kg', 1950),
-      ],
-      'Cat dry food' => [('1 kg', 420), ('2 kg', 780)],
-      'Rope chew toy' => [('Medium', 180), ('Large', 240)],
-      'Grooming brush' => [('Standard', 140), ('Large', 190)],
-      _ => [],
-    };
+    for (final option in p.catalogProduct.options) {
+      if (option.label == p.optionLabel) return p.withOption(option);
+    }
+    return p;
   }
 
-  _Product get selected {
-    final p = widget.product;
-    if (variant.isEmpty) {
-      return p;
-    }
-    final matches = options.where((x) => x.$1 == variant);
-    if (matches.isEmpty) {
-      return p;
-    }
-    return _Product(
-      p.name,
-      p.category,
-      p.store,
-      matches.first.$2,
-      p.icon,
-      variant: variant,
+  Future<void> _chooseOption(BuildContext context) async {
+    final p = widget.product.catalogProduct;
+    final f = widget.flows;
+    final option = await showModalBottomSheet<_ProductOption>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * .72,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(20),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _Section('Choose ${p.optionTitle.toLowerCase()}'),
+                  ),
+                  IconButton(
+                    tooltip: 'Close options',
+                    onPressed: () => Navigator.pop(sheetContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              for (final v in p.options) ...[
+                _box(
+                  color: selected.optionLabel == v.label
+                      ? _peach
+                      : Colors.white,
+                  child: InkWell(
+                    onTap: () => Navigator.pop(sheetContext, v),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.inventory_2_outlined, color: _rust),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _column([
+                            Text(
+                              v.label,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '${f.d.remaining(p.withOption(v))} available to add',
+                              style: const TextStyle(
+                                color: _muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ]),
+                        ),
+                        Text(
+                          _money(v.price),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          selected.optionLabel == v.label
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          color: _rust,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                _gap(),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
+    if (!mounted || option == null) return;
+    setState(() {
+      selected = p.withOption(option);
+      qty = 1;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final f = widget.flows, p = widget.product;
-    return f.live(
-      (context) => _column([
-        _demoNote(),
-        _gap(),
-        Stack(
-          children: [
-            _demoPhoto(p.photoKey, p.icon, height: 220, fit: BoxFit.contain),
-            Positioned(
-              top: 6,
-              right: 6,
-              child: _roundAction(
-                f.d.savedProducts.contains(p)
-                    ? Icons.favorite
-                    : Icons.favorite_border,
-                'Save product',
-                () => f.d.change(() {
-                  if (!f.d.savedProducts.add(p)) {
-                    f.d.savedProducts.remove(p);
-                  }
-                }),
-              ),
+    final f = widget.flows, p = widget.product.catalogProduct;
+    return f.live((context) {
+      final remaining = f.d.remaining(selected);
+      final quantity = qty.clamp(1, remaining > 0 ? remaining : 1).toInt();
+      return Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              children: [
+                _demoNote(),
+                _gap(),
+                Stack(
+                  children: [
+                    _demoPhoto(
+                      p.photoKey,
+                      p.icon,
+                      height: 220,
+                      fit: BoxFit.contain,
+                    ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: _roundAction(
+                        f.d.savedProducts.contains(p)
+                            ? Icons.favorite
+                            : Icons.favorite_border,
+                        'Save product',
+                        () => f.d.change(() {
+                          if (!f.d.savedProducts.add(p)) {
+                            f.d.savedProducts.remove(p);
+                          }
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+                _gap(),
+                Text(
+                  p.category.toUpperCase(),
+                  style: const TextStyle(
+                    color: _muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: .7,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  p.name,
+                  style: const TextStyle(
+                    color: _ink,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _money(selected.price),
+                        style: const TextStyle(
+                          color: _rust,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      remaining > 0 ? 'In stock' : 'None left to add',
+                      style: TextStyle(
+                        color: remaining > 0 ? const Color(0xFF397451) : _muted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                _gap(),
+                if (p.options.isNotEmpty) ...[
+                  _box(
+                    child: InkWell(
+                      onTap: () => _chooseOption(context),
+                      child: Row(
+                        children: [
+                          _iconTile(Icons.inventory_2_outlined),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _column([
+                              Text(
+                                p.optionTitle,
+                                style: const TextStyle(
+                                  color: _muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                selected.optionLabel,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 18,
+                                ),
+                              ),
+                              Text(
+                                '${p.options.length} options available',
+                                style: const TextStyle(
+                                  color: _muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ]),
+                          ),
+                          const Text(
+                            'Change',
+                            style: TextStyle(
+                              color: _rust,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, color: _rust),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _gap(),
+                ],
+                _box(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _column([
+                          const Text(
+                            'Quantity',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            '$remaining available to add',
+                            style: const TextStyle(color: _muted, fontSize: 12),
+                          ),
+                        ]),
+                      ),
+                      IconButton(
+                        tooltip: 'Decrease quantity',
+                        onPressed: quantity > 1
+                            ? () => setState(() => qty = quantity - 1)
+                            : null,
+                        icon: const Icon(Icons.remove),
+                      ),
+                      Text(
+                        '$quantity',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      IconButton(
+                        tooltip: 'Increase quantity',
+                        onPressed: quantity < remaining
+                            ? () => setState(() => qty = quantity + 1)
+                            : null,
+                        icon: const Icon(Icons.add, color: _rust),
+                      ),
+                    ],
+                  ),
+                ),
+                _gap(),
+                _item(
+                  'Sold by ${p.store}',
+                  'Visit store',
+                  Icons.storefront_outlined,
+                  () => f.storeProfile(p.store),
+                ),
+                _gap(),
+                const _Section('Product information'),
+                _gap(),
+                _box(
+                  child: _column([
+                    Text(
+                      'Sample ${p.category.toLowerCase()} item. Product specifications and instructions will be supplied by the seller.',
+                    ),
+                    const Divider(color: _line),
+                    _detail4(
+                      Icons.local_shipping_outlined,
+                      'Home delivery',
+                      'Area dependent',
+                    ),
+                    _detail4(
+                      Icons.shopping_bag_outlined,
+                      'Store pickup',
+                      'Available in demo',
+                    ),
+                  ]),
+                ),
+                _gap(),
+                const _Section('Related products'),
+                _gap(),
+                _productGrid(
+                  f,
+                  _products
+                      .where(
+                        (x) =>
+                            x.name != p.name &&
+                            (x.category == p.category || x.store == p.store),
+                      )
+                      .take(2)
+                      .toList(),
+                ),
+              ],
             ),
-          ],
-        ),
-        _gap(),
-        _Heading(p.name, '${p.store} · ${p.category}', serif: true),
-        Text(
-          _money(selected.price),
-          style: const TextStyle(
-            color: _rust,
-            fontSize: 26,
-            fontWeight: FontWeight.bold,
           ),
-        ),
-        Text('Demo stock: ${f.d.available(selected)} available'),
-        _gap(),
-        if (options.isNotEmpty) ...[
-          const _Section('Size / weight'),
-          _chips(
-            ['Standard catalog item', for (final v in options) v.$1],
-            variant.isEmpty ? 'Standard catalog item' : variant,
-            (v) =>
-                setState(() => variant = v == 'Standard catalog item' ? '' : v),
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _column([
+                    const Text(
+                      'Total price',
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                    Text(
+                      _money(selected.price * quantity),
+                      style: const TextStyle(
+                        color: _rust,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 19,
+                      ),
+                    ),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(
+                    key: const Key('product_add_to_cart'),
+                    onPressed: remaining < quantity
+                        ? null
+                        : () {
+                            if (f.d.add(selected, quantity)) {
+                              setState(() => qty = 1);
+                              ScaffoldMessenger.maybeOf(context)
+                                  ?.clearSnackBars();
+                              f.notice(context, 'Added to cart');
+                            } else {
+                              f.notice(context, 'Demo stock limit reached');
+                            }
+                          },
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.shopping_cart_outlined, size: 19),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Add to cart')),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          _gap(),
         ],
-        Row(
-          children: [
-            const Expanded(child: Text('Quantity')),
-            IconButton(
-              onPressed: qty > 1 ? () => setState(() => qty--) : null,
-              icon: const Icon(Icons.remove),
-            ),
-            Text('$qty'),
-            IconButton(
-              onPressed: qty < f.d.available(selected)
-                  ? () => setState(() => qty++)
-                  : null,
-              icon: const Icon(Icons.add),
-            ),
-          ],
-        ),
-        _gap(),
-        _item(
-          'Sold by ${p.store}',
-          'Visit store',
-          Icons.storefront_outlined,
-          () => f.page(p.store, _StoreProfile5(flows: f, store: p.store)),
-        ),
-        const _Section('Delivery options'),
-        _detail4(
-          Icons.local_shipping_outlined,
-          'Home delivery',
-          'Area dependent',
-        ),
-        _detail4(
-          Icons.shopping_bag_outlined,
-          'Store pickup',
-          'Available in demo',
-        ),
-        _gap(),
-        const _Section('About this product'),
-        Text(
-          'Sample ${p.category.toLowerCase()} item. Final ingredients, specifications, photos and stock will be provided by the store.',
-        ),
-        _gap(),
-        _box(
-          color: _peach,
-          child: _column([
-            _detail4(
-              Icons.payments_outlined,
-              'Total',
-              _money(selected.price * qty),
-            ),
-            _primary('Add to cart', () {
-              if (f.d.add(selected, qty)) {
-                f.notice(context, 'Added to cart');
-              } else {
-                f.notice(context, 'Demo stock limit reached');
-              }
-            }),
-            OutlinedButton(
-              onPressed: f.cart,
-              child: Text('View cart (${f.d.count})'),
-            ),
-          ]),
-        ),
-        _gap(),
-        const _Section('Related products'),
-        _gap(),
-        _productGrid(
-          f,
-          _products
-              .where(
-                (x) =>
-                    x.name != p.name &&
-                    (x.category == p.category || x.store == p.store),
-              )
-              .take(2)
-              .toList(),
-        ),
-      ]),
-    );
+      );
+    });
   }
 }
 
@@ -1597,17 +1842,17 @@ Widget _scanHistory(_OwnerDemo d, OwnerPet pet) => AnimatedBuilder(
   builder: (context, _) {
     final list = d.scans[pet] ?? [];
     return _column([
-      const Text('Saved photo previews · No AI analysis performed'),
+      const Text('Saved photos only · No analysis stored'),
       if (list.isEmpty)
         _emptyPanel(
           Icons.history,
           'No saved scans',
-          'Save a result preview to this pet.',
+          'Save a photo from AI Scan to this pet.',
         ),
       for (final entry in list.reversed)
         _item(
           _day(entry.date),
-          'Demo scan preview',
+          'Saved photo',
           Icons.image_outlined,
           () => showDialog<void>(
             context: context,
@@ -1689,7 +1934,7 @@ class _SharePassportState extends State<_SharePassport> {
                   for (final e in widget.data.weights[widget.pet] ?? [])
                     '${_day(e.date)} · ${e.kg} kg',
                 if (selected.contains('AI scan previews'))
-                  '${widget.data.scans[widget.pet]?.length ?? 0} saved demo photo previews',
+                  '${widget.data.scans[widget.pet]?.length ?? 0} saved scan photos',
                 'Preview only. Nothing is shared or uploaded.',
               ].join('\n'),
             ),

@@ -6,6 +6,7 @@ class OwnerSession {
   OwnerSession({
     this.id = '',
     this.email = '',
+    this.requestedAccountType,
     this.phone = '',
     this.name = '',
     this.country = '',
@@ -15,6 +16,8 @@ class OwnerSession {
 
   String id;
   String email;
+  String? requestedAccountType;
+  final List<String> requestedAccountTypes = [];
   String phone;
   String name;
   String country;
@@ -46,6 +49,8 @@ class OwnerSession {
     'version': 1,
     'id': id,
     'email': email,
+    'requestedAccountType': requestedAccountType,
+    'requestedAccountTypes': List<String>.of(requestedAccountTypes),
     'phone': phone,
     'name': name,
     'country': country,
@@ -59,12 +64,19 @@ class OwnerSession {
     final session = OwnerSession(
       id: json['id'] as String? ?? '',
       email: json['email'] as String? ?? '',
+      requestedAccountType: json['requestedAccountType'] as String?,
       phone: json['phone'] as String? ?? '',
       name: json['name'] as String? ?? '',
       country: json['country'] as String? ?? '',
       city: json['city'] as String? ?? '',
       profilePhoto: _decodePhoto(json['profilePhoto']),
     );
+    final types = json['requestedAccountTypes'];
+    if (types is List) session.requestedAccountTypes.addAll(types.whereType<String>());
+    final selected = session.requestedAccountType;
+    if (selected != null && !session.requestedAccountTypes.contains(selected)) {
+      session.requestedAccountTypes.add(selected);
+    }
     final pets = json['pets'];
     if (pets is List) {
       session.pets.addAll(
@@ -100,6 +112,7 @@ class OwnerPet {
 
   String name, species, breed, age, gender, neutered, notes;
   String weight = '';
+  String clinicLinkId = '';
   final List<String> conditions;
   Uint8List? photo;
 
@@ -113,22 +126,26 @@ class OwnerPet {
     'notes': notes,
     'conditions': conditions,
     'weight': weight,
+    'clinicLinkId': clinicLinkId,
     'photo': photo == null ? null : base64Encode(photo!),
   };
 
-  factory OwnerPet.fromJson(Map<String, dynamic> json) => OwnerPet(
-    name: json['name'] as String? ?? '',
-    species: json['species'] as String? ?? '',
-    breed: json['breed'] as String? ?? '',
-    age: json['age'] as String? ?? '',
-    gender: json['gender'] as String? ?? 'Unknown',
-    neutered: json['neutered'] as String? ?? 'Not sure',
-    notes: json['notes'] as String? ?? '',
-    conditions: (json['conditions'] as List? ?? const []).map(
-      (value) => value.toString(),
-    ),
-    photo: _decodePhoto(json['photo']),
-  )..weight = json['weight'] as String? ?? '';
+  factory OwnerPet.fromJson(Map<String, dynamic> json) =>
+      OwnerPet(
+          name: json['name'] as String? ?? '',
+          species: json['species'] as String? ?? '',
+          breed: json['breed'] as String? ?? '',
+          age: json['age'] as String? ?? '',
+          gender: json['gender'] as String? ?? 'Unknown',
+          neutered: json['neutered'] as String? ?? 'Not sure',
+          notes: json['notes'] as String? ?? '',
+          conditions: (json['conditions'] as List? ?? const []).map(
+            (value) => value.toString(),
+          ),
+          photo: _decodePhoto(json['photo']),
+        )
+        ..weight = json['weight'] as String? ?? ''
+        ..clinicLinkId = json['clinicLinkId'] as String? ?? '';
 }
 
 Uint8List? _decodePhoto(dynamic value) {

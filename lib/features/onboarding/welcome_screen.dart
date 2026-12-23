@@ -147,7 +147,6 @@ class WelcomeScreen extends ConsumerWidget {
                               key: const Key('welcome_signature'),
                               style: headline.copyWith(
                                 color: const Color(0xFFF2B69D),
-                                fontFamily: ar ? null : 'cursive',
                                 fontStyle: ar
                                     ? FontStyle.normal
                                     : FontStyle.italic,

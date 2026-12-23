@@ -8,7 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/localization/locale_provider.dart';
 import '../../core/router/app_routes.dart';
-import '../owner/owner_local_account_store.dart';
+import '../auth/petcare_auth.dart';
+import '../auth/account_destination.dart';
 import '../owner/owner_session.dart';
 
 const _brand = Color(0xFFBE462D);
@@ -49,14 +50,17 @@ class _PetCareSplashScreenState extends State<PetCareSplashScreen> {
       debugPrint('PetCare onboarding preference: $error');
     }
     try {
-      activeSession = await OwnerLocalAccountStore.restoreActiveSession();
+      activeSession = await PetCareAuth.restore();
     } catch (error) {
       debugPrint('PetCare local startup restore: $error');
     }
     await delay;
     if (!mounted) return;
     if (activeSession != null) {
-      context.go(AppRoutes.dashboard, extra: activeSession);
+      context.go(
+        accountDestination(activeSession),
+        extra: activeSession,
+      );
     } else {
       context.go(seen ? AppRoutes.signIn : AppRoutes.onboarding);
     }

@@ -6,23 +6,38 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
-import 'package:flutter/widgets.dart' as fw show AnnotatedRegion;
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart'
-    as fm
-    show DropdownButtonFormField, DropdownMenuItem, InputDecoration;
+import 'package:flutter/widgets.dart'
+    as fw
+    show
+        AnnotatedRegion,
+        CustomScrollView,
+        SliverPadding,
+        SliverToBoxAdapter,
+        SliverPersistentHeader,
+        SliverPersistentHeaderDelegate,
+        SliverList,
+        SliverChildBuilderDelegate;
 import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/router/app_routes.dart';
+import '../../core/widgets/petcare_glass_dock.dart';
+import '../clinic_manager/clinic_workspace.dart';
+import '../clinic_manager/clinic_operations.dart';
+import '../clinic_manager/clinic_data.dart';
 import 'owner_session.dart';
+import '../auth/petcare_auth.dart';
 import 'owner_local_account_store.dart';
 import 'owner_local_files.dart';
 import 'owner_rules.dart';
 
+// PetCare dog skin research preview v1
+import 'petcare_scan_client.dart' as pc_scan;
+
 part 'owner_frontend.dart';
+part 'owner_ai_scan_live.dart';
 part 'owner_phase3.dart';
 part 'owner_phase4.dart';
 part 'owner_phase5.dart';
@@ -115,7 +130,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
 
   void _switch(int index) {
     ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
-    setState(() => _tab = index);
+    if (_tab != index) setState(() => _tab = index);
   }
 
   Future<void> _addPet() async {
@@ -130,42 +145,38 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
     await OwnerLocalAccountStore.saveSession(session);
   }
 
+  Widget _navigationBar(int selected, ValueChanged<int> onSelect) =>
+      PetCareGlassDock(selected: selected, onSelect: onSelect, icons: const [Icons.home_outlined, Icons.grid_view, Icons.pets, Icons.shopping_bag_outlined, Icons.person_outline], labels: const ['Home', 'Services', 'Pets', 'Store', 'Profile']);
+
   Future<void> _open(
     String title,
     Widget content, {
     Widget? bottomNavigationBar,
+    int? navigationTab,
+    bool scrollContent = true,
+    bool persistentNavigation = false,
+    List<Widget>? actions,
   }) async {
     ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    final ownerRoute = ModalRoute.of(context);
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (routeContext) => Theme(
           data: _ownerTheme4(routeContext),
-          child: Scaffold(
-            backgroundColor: const Color(0xFFFAF8F5),
-            bottomNavigationBar: bottomNavigationBar,
-            appBar: AppBar(
-              backgroundColor: Colors.white,
-              foregroundColor: _ink,
-              surfaceTintColor: Colors.transparent,
-              systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
-                systemNavigationBarColor: Colors.white,
-                systemNavigationBarIconBrightness: Brightness.dark,
-              ),
-              title: Text(
-                title,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 20,
-                ),
-              ),
-            ),
-            body: SafeArea(
-              top: false,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                children: [content],
-              ),
-            ),
+          child: _OwnerBrowseScaffold(
+            title: title,
+            scrollContent: scrollContent,
+            content: content,
+            hideOnScroll: navigationTab != null && !persistentNavigation,
+            actions: actions,
+            navigation: navigationTab == null
+                ? bottomNavigationBar
+                : _navigationBar(navigationTab, (index) {
+                    if (!mounted || ownerRoute == null) return;
+                    Navigator.of(routeContext)
+                        .popUntil((route) => route == ownerRoute);
+                    if (mounted) _switch(index);
+                  }),
           ),
         ),
       ),
@@ -284,7 +295,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
             RichText(
               text: const TextSpan(
                 style: TextStyle(
-                  fontFamily: 'serif',
                   color: _ink,
                   fontSize: 28,
                   fontWeight: FontWeight.w700,
@@ -314,7 +324,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
         const Text(
           'Welcome back,',
           style: TextStyle(
-            fontFamily: 'serif',
             fontSize: 24,
             fontWeight: FontWeight.w700,
             color: _ink,
@@ -324,7 +333,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
           session.firstName,
           key: const Key('owner_welcome_name'),
           style: const TextStyle(
-            fontFamily: 'serif',
             color: _rust,
             fontSize: 29,
             fontWeight: FontWeight.w700,
@@ -387,7 +395,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                           Text(
                             current.name,
                             style: const TextStyle(
-                              fontFamily: 'serif',
                               fontSize: 30,
                               fontWeight: FontWeight.w700,
                               color: _ink,
@@ -594,7 +601,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
   }
 
   Widget _services() => _column([
-    const _Heading('Explore PetCare', 'Everything your pet needs', serif: true),
+    const _Heading('Explore PetCare', 'Everything your pet needs'),
     _searchBox('Search by service or name', _search),
     _gap(),
     _serviceTile(
@@ -663,7 +670,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
           child: _Heading(
             'My pets',
             '${session.pets.length} ${session.pets.length == 1 ? 'companion' : 'companions'}',
-            serif: true,
           ),
         ),
         _roundAction(Icons.add, 'Add a new pet', _addPet),
@@ -756,88 +762,32 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
           data: _ownerTheme4(context),
           child: Scaffold(
             backgroundColor: const Color(0xFFFAF8F5),
-            body: SafeArea(
-              bottom: false,
-              child: ListView(
-                key: ValueKey('owner-tab-$_tab'),
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-                children: [
-                  if (_workspace.blocked)
-                    _status5('Local workspace protected', _workspace.error),
-                  switch (_tab) {
-                    0 => _home(),
-                    1 => _services(),
-                    2 => _pets(),
-                    3 => _store(),
-                    _ => _profile(),
-                  },
-                ],
-              ),
-            ),
-            bottomNavigationBar: SafeArea(
-              top: false,
-              child: Container(
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: _line)),
-                ),
-                padding: const EdgeInsets.fromLTRB(5, 6, 5, 4),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < 5; i++)
-                      Expanded(
-                        child: Semantics(
-                          selected: i == _tab,
-                          button: true,
-                          child: InkWell(
-                            key: Key('owner_tab_$i'),
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: () => _switch(i),
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 2),
-                              padding: const EdgeInsets.symmetric(vertical: 7),
-                              decoration: BoxDecoration(
-                                color: i == _tab ? _peach : Colors.white,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    [
-                                      Icons.home_outlined,
-                                      Icons.grid_view,
-                                      Icons.pets,
-                                      Icons.shopping_bag_outlined,
-                                      Icons.person_outline,
-                                    ][i],
-                                    color: i == _tab ? _rust : _ink,
-                                    size: 24,
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    [
-                                      'Home',
-                                      'Services',
-                                      'Pets',
-                                      'Store',
-                                      'Profile',
-                                    ][i],
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: i == _tab ? _rust : _ink,
-                                      fontWeight: i == _tab
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+            body: PetCareDockLayout(
+              resetToken: _tab,
+              navigation: _navigationBar(_tab, _switch),
+              content: SafeArea(
+                bottom: false,
+                child: Builder(
+                  builder: (bodyContext) => ListView(
+                    key: ValueKey('owner-tab-$_tab'),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      10,
+                      16,
+                      _dockBottomPadding(bodyContext),
+                    ),
+                    children: [
+                      if (_workspace.blocked)
+                        _status5('Local workspace protected', _workspace.error),
+                      switch (_tab) {
+                        0 => _home(),
+                        1 => _services(),
+                        2 => _pets(),
+                        3 => _store(),
+                        _ => _profile(),
+                      },
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -846,10 +796,73 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
       );
 }
 
+// Stable bottom space: the last card remains reachable even when the dock floats.
+double _dockBottomPadding(BuildContext context) =>
+    122 + MediaQuery.paddingOf(context).bottom;
+
+// Shared by the five main tabs and browsing routes. No scroll-driven rebuilding
+// of the underlying page; only the overlay changes visibility.
+class _OwnerBrowseScaffold extends StatelessWidget {
+  const _OwnerBrowseScaffold({
+    required this.title,
+    required this.content,
+    required this.scrollContent,
+    required this.hideOnScroll,
+    this.navigation,
+    this.actions,
+  });
+  final List<Widget>? actions;
+  final String title;
+  final Widget content;
+  final bool scrollContent, hideOnScroll;
+  final Widget? navigation;
+
+  @override
+  Widget build(BuildContext context) {
+    final body = SafeArea(
+      top: false,
+      bottom: !hideOnScroll,
+      child: scrollContent
+          ? Builder(
+              builder: (bodyContext) => ListView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  12,
+                  16,
+                  hideOnScroll ? _dockBottomPadding(bodyContext) : 24,
+                ),
+                children: [content],
+              ),
+            )
+          : content,
+    );
+    return Scaffold(
+      backgroundColor: const Color(0xFFFAF8F5),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        foregroundColor: _ink,
+        surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
+          systemNavigationBarColor: Colors.white,
+          systemNavigationBarIconBrightness: Brightness.dark,
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
+        ),
+        actions: actions,
+      ),
+      bottomNavigationBar: hideOnScroll ? null : navigation,
+      body: hideOnScroll && navigation != null
+          ? PetCareDockLayout(content: body, navigation: navigation!)
+          : body,
+    );
+  }
+}
+
 class _Heading extends StatelessWidget {
-  const _Heading(this.title, this.subtitle, {this.serif = false});
+  const _Heading(this.title, this.subtitle);
   final String title, subtitle;
-  final bool serif;
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 14),
@@ -858,11 +871,10 @@ class _Heading extends StatelessWidget {
       children: [
         Text(
           title,
-          style: TextStyle(
+          style: const TextStyle(
             color: _ink,
-            fontSize: 26,
+            fontSize: 24,
             fontWeight: FontWeight.w700,
-            fontFamily: serif ? 'serif' : null,
           ),
         ),
         const SizedBox(height: 4),
@@ -878,8 +890,7 @@ class _Section extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
     text,
-    style: TextStyle(
-      fontFamily: 'serif',
+    style: const TextStyle(
       fontSize: 20,
       fontWeight: FontWeight.w700,
       color: _ink,
@@ -890,23 +901,23 @@ class _Section extends StatelessWidget {
 Widget _box({
   required Widget child,
   Color color = Colors.white,
-  EdgeInsets padding = const EdgeInsets.all(12),
+  EdgeInsets padding = const EdgeInsets.all(14),
 }) => Material(
   color: color,
   shape: RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(18),
     side: const BorderSide(color: _line),
   ),
   child: Padding(padding: padding, child: child),
 );
 Widget _iconTile(IconData icon) => Container(
-  width: 42,
-  height: 42,
+  width: 48,
+  height: 48,
   decoration: BoxDecoration(
     color: _peach,
     borderRadius: BorderRadius.circular(13),
   ),
-  child: Icon(icon, color: _rust, size: 23),
+  child: Icon(icon, color: _rust, size: 28),
 );
 Widget _roundAction(IconData icon, String tooltip, VoidCallback onTap) =>
     Material(
@@ -916,7 +927,7 @@ Widget _roundAction(IconData icon, String tooltip, VoidCallback onTap) =>
         tooltip: tooltip,
         onPressed: onTap,
         icon: Icon(icon, color: _ink),
-        constraints: const BoxConstraints(minHeight: 42, minWidth: 42),
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
       ),
     );
 Widget _primary(String label, VoidCallback onTap, {Key? key}) => FilledButton(
@@ -961,18 +972,18 @@ Widget _item(
   VoidCallback onTap, {
   Widget? leading,
 }) => Padding(
-  padding: const EdgeInsets.only(bottom: 8),
+  padding: const EdgeInsets.only(bottom: 10),
   child: Material(
     color: Colors.white,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(13),
+      borderRadius: BorderRadius.circular(16),
       side: const BorderSide(color: _line),
     ),
     child: InkWell(
-      borderRadius: BorderRadius.circular(13),
+      borderRadius: BorderRadius.circular(16),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
             leading ?? _iconTile(icon),
@@ -1017,7 +1028,7 @@ Widget _quick(String label, IconData icon, VoidCallback onTap) => Expanded(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
           child: Column(
             children: [
-              Icon(icon, color: _rust, size: 24),
+              Icon(icon, color: _rust, size: 28),
               const SizedBox(height: 7),
               Text(
                 label,
@@ -1075,6 +1086,7 @@ Widget _petPhoto(OwnerPet pet, double size) => ClipRRect(
           )
         : Image.memory(
             pet.photo!,
+            cacheWidth: (size * 3).round(),
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => const Icon(Icons.pets, color: _rust),
           ),
@@ -1111,7 +1123,7 @@ class _Passport extends StatelessWidget {
             children: [
               _petPhoto(pet, 86),
               const SizedBox(width: 12),
-              Expanded(child: _Heading(pet.name, pet.breed, serif: true)),
+              Expanded(child: _Heading(pet.name, pet.breed)),
               IconButton(
                 tooltip: 'Edit pet profile',
                 onPressed: onEdit,
@@ -1376,7 +1388,9 @@ class _ScanPreview extends StatefulWidget {
   final _OwnerDemo data;
   final OwnerPet? initial;
   @override
-  State<_ScanPreview> createState() => _ScanPreviewState();
+  State<_ScanPreview> createState() => pc_scan.enabled
+      ? _LiveDogScanState()
+      : _ScanPreviewState();
 }
 
 class _ScanPreviewState extends State<_ScanPreview> {
@@ -1500,7 +1514,6 @@ class _ScanPreviewState extends State<_ScanPreview> {
     const _Heading(
       'Check your pet',
       'Take or upload a clear photo of the area you are concerned about.',
-      serif: true,
     ),
     _demoPhoto('scan', Icons.camera_alt_outlined, height: 110),
     _gap(),

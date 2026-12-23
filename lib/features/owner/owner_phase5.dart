@@ -78,13 +78,13 @@ Widget _stat5(
           if (shortcut)
             Row(
               children: [
-                Icon(icon, color: _rust, size: 24),
+                Icon(icon, color: _rust, size: 28),
                 const Spacer(),
                 const Icon(Icons.chevron_right, color: _muted, size: 18),
               ],
             )
           else
-            Icon(icon, color: _rust, size: 24),
+            Icon(icon, color: _rust, size: 28),
           const SizedBox(height: 8),
           Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
           Text(value, style: const TextStyle(color: _muted, fontSize: 12)),
@@ -208,7 +208,6 @@ Widget _clinicCard5(_OwnerFlows f, _Clinic c) => f.live(
                 child: Text(
                   c.name,
                   style: const TextStyle(
-                    fontFamily: 'serif',
                     fontSize: 21,
                     fontWeight: FontWeight.bold,
                   ),
@@ -269,9 +268,7 @@ Widget _doctor5(_OwnerFlows f, _Clinic c, String name) => _column([
       children: [
         _iconTile(Icons.person_outline),
         const SizedBox(width: 12),
-        Expanded(
-          child: _Heading(name, 'Veterinarian · ${c.name}', serif: true),
-        ),
+        Expanded(child: _Heading(name, 'Veterinarian · ${c.name}')),
       ],
     ),
   ),
@@ -288,7 +285,7 @@ Widget _doctor5(_OwnerFlows f, _Clinic c, String name) => _column([
   const Text('Not supplied in this preview.'),
   _gap(),
   const _Section('Available services'),
-  for (final s in _services4)
+  for (final s in c.services)
     _item(
       s,
       'Estimated ${_money(_fee4(s))}',
@@ -455,6 +452,7 @@ Widget _scanPhoto5(BuildContext context, Uint8List bytes) => InkWell(
         height: 200,
         child: Image.memory(
           bytes,
+          cacheWidth: 1000,
           fit: BoxFit.contain,
           errorBuilder: (_, _, _) => const Icon(Icons.image_outlined),
         ),
@@ -497,7 +495,7 @@ class _StoreProfile5State extends State<_StoreProfile5> {
           height: 155,
         ),
         _gap(),
-        _Heading(s, 'Pet supplies · Sample store', serif: true),
+        _Heading(s, 'Pet supplies · Sample store'),
         _detail4(
           Icons.local_shipping_outlined,
           'Home delivery',
@@ -705,11 +703,7 @@ class _Calendar5State extends State<_Calendar5> {
       Row(
         children: [
           const Expanded(
-            child: _Heading(
-              'Care calendar',
-              'Your pet’s schedule',
-              serif: true,
-            ),
+            child: _Heading('Care calendar', 'Your pet’s schedule'),
           ),
           IconButton(
             tooltip: 'New reminder',
@@ -872,86 +866,307 @@ class _Activity5 extends StatefulWidget {
 }
 
 class _Activity5State extends State<_Activity5> {
+  static const categories = [
+    'All',
+    'Bookings',
+    'Orders',
+    'Health',
+    'Adoption',
+    'Lost & found',
+  ];
   String filter = 'All';
   bool unreadOnly = false;
+
   @override
   Widget build(BuildContext context) => widget.flows.live((context) {
     final f = widget.flows, d = f.d;
-    final notices = d.notices
-        .where(
-          (n) =>
-              (filter == 'All' || n.category == filter) &&
-              (!unreadOnly || !d.readNotices.contains(n.id)),
-        )
-        .toList();
+    final notices =
+        d.notices
+            .where(
+              (n) =>
+                  (filter == 'All' || _notificationCategory5(n) == filter) &&
+                  (!unreadOnly || !d.readNotices.contains(n.id)),
+            )
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+    final unread = d.notices.where((n) => !d.readNotices.contains(n.id)).length;
     return _column([
-      _Heading(
-        'Your updates',
-        '${d.notices.where((n) => !d.readNotices.contains(n.id)).length} unread',
-        serif: true,
-      ),
       Row(
         children: [
           Expanded(
-            child: CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Unread only'),
-              value: unreadOnly,
-              onChanged: (v) => setState(() => unreadOnly = v ?? false),
+            child: Text(
+              '$unread unread ${unread == 1 ? 'notification' : 'notifications'}',
+              style: const TextStyle(
+                color: _muted,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           TextButton(
-            onPressed: () => d.change(
-              () => d.readNotices.addAll(d.notices.map((n) => n.id)),
+            onPressed: unread == 0
+                ? null
+                : () => d.change(
+                    () => d.readNotices.addAll(d.notices.map((n) => n.id)),
+                  ),
+            child: const Text(
+              'Mark all as read',
+              style: TextStyle(fontSize: 12),
             ),
-            child: const Text('Mark all as read'),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Notification options',
+            icon: const Icon(Icons.more_vert, color: _ink),
+            onSelected: (value) async {
+              if (value == 'clear' &&
+                  await f.confirm(
+                    context,
+                    'Clear updates?',
+                    'Remove all local notifications?',
+                  ) &&
+                  context.mounted) {
+                d.change(() {
+                  d.notices.clear();
+                  d.readNotices.clear();
+                });
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'clear',
+                enabled: d.notices.isNotEmpty,
+                child: const Text('Clear updates'),
+              ),
+            ],
           ),
         ],
       ),
-      _chips(
-        ['All', 'Bookings', 'Orders', 'Health', 'Adoption', 'Lost & found'],
-        filter,
-        (v) => setState(() => filter = v),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          ChoiceChip(
+            label: const Text('All'),
+            selected: !unreadOnly,
+            selectedColor: _peach,
+            onSelected: (_) => setState(() => unreadOnly = false),
+          ),
+          ChoiceChip(
+            label: const Text('Unread'),
+            selected: unreadOnly,
+            selectedColor: _peach,
+            onSelected: (_) => setState(() => unreadOnly = true),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Filter notifications',
+            onSelected: (value) => setState(() => filter = value),
+            itemBuilder: (_) => [
+              for (final category in categories)
+                PopupMenuItem(
+                  value: category,
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 28,
+                        child: category == filter
+                            ? const Icon(Icons.check, color: _rust, size: 18)
+                            : null,
+                      ),
+                      Text(category == 'All' ? 'All categories' : category),
+                    ],
+                  ),
+                ),
+            ],
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: filter == 'All' ? Colors.white : _peach,
+                border: Border.all(color: _line),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.tune, size: 18, color: _rust),
+                  const SizedBox(width: 6),
+                  Text(
+                    filter == 'All' ? 'Filter' : filter,
+                    style: const TextStyle(
+                      color: _ink,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
       _gap(),
       if (notices.isEmpty)
         _emptyPanel(
           Icons.notifications_none,
-          'You’re all caught up!',
-          'Your updates will appear here.',
+          d.notices.isEmpty
+              ? 'You’re all caught up!'
+              : 'No matching notifications',
+          d.notices.isEmpty
+              ? 'New notifications will appear here.'
+              : 'Try another filter or view all notifications.',
         ),
-      for (final n in notices)
-        _box(
-          color: d.readNotices.contains(n.id) ? Colors.white : _peach,
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.notifications_none, color: _rust),
-            title: Text(n.text),
-            subtitle: Text('${n.category} · ${_day(n.date)}'),
-            trailing: IconButton(
-              tooltip: 'Remove update',
-              icon: const Icon(Icons.close),
-              onPressed: () => d.change(() {
-                d.notices.remove(n);
-                d.readNotices.remove(n.id);
-              }),
-            ),
-            onTap: () {
-              d.change(() => d.readNotices.add(n.id));
-              _openNotice6(f, n);
-            },
-          ),
-        ),
-      if (d.notices.isNotEmpty)
-        OutlinedButton(
-          onPressed: () => d.change(() {
-            d.notices.clear();
-            d.readNotices.clear();
+      if (notices.isEmpty && d.notices.isNotEmpty)
+        TextButton(
+          onPressed: () => setState(() {
+            filter = 'All';
+            unreadOnly = false;
           }),
-          child: const Text('Clear updates'),
+          child: const Text('Reset filters'),
         ),
+      if (notices.isNotEmpty) const _Section('Recent'),
+      if (notices.isNotEmpty) const SizedBox(height: 10),
+      for (final n in notices) ...[
+        _notificationCard(n, d, f),
+        const SizedBox(height: 10),
+      ],
     ]);
   });
+}
+
+// Display visit reports under Health without changing their booking-based routing.
+String _notificationCategory5(_Notice6 n) =>
+    n.text == 'Demo visit report available' ? 'Health' : n.category;
+
+Widget _notificationCard(_Notice6 n, _OwnerDemo d, _OwnerFlows f) {
+  final report = n.text == 'Demo visit report available';
+  final approved = n.text == 'Demo appointment approved';
+  final requested = n.text == 'Demo appointment requested';
+  final unread = !d.readNotices.contains(n.id);
+  final icon = report
+      ? Icons.description_outlined
+      : requested
+      ? Icons.access_time
+      : switch (n.category) {
+          'Bookings' => Icons.event_available_outlined,
+          'Orders' => Icons.inventory_2_outlined,
+          'Adoption' => Icons.favorite_border,
+          'Lost & found' => Icons.search,
+          _ => Icons.medical_services_outlined,
+        };
+  final color = report
+      ? const Color(0xFF39785A)
+      : requested
+      ? const Color(0xFF93631B)
+      : _rust;
+  final tileColor = report
+      ? const Color(0xFFE9F3EC)
+      : requested
+      ? const Color(0xFFFFF2DB)
+      : _peach;
+  final description = report
+      ? 'View your pet’s latest demo medical report.'
+      : approved
+      ? 'Your demo appointment has been approved.'
+      : requested
+      ? 'Waiting for the clinic to respond in the demo.'
+      : switch (n.category) {
+          'Bookings' => 'View appointment details.',
+          'Orders' => 'View order details.',
+          'Adoption' => 'View adoption details.',
+          'Lost & found' => 'View listing details.',
+          _ => 'View health and care updates.',
+        };
+  void open() {
+    if (unread) d.change(() => d.readNotices.add(n.id));
+    _openNotice6(f, n);
+  }
+
+  return _box(
+    padding: EdgeInsets.zero,
+    child: InkWell(
+      key: Key('notification_card_${n.id}'),
+      borderRadius: BorderRadius.circular(18),
+      onTap: open,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: tileColor,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(icon, color: color, size: 23),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _column([
+                Text(
+                  n.text,
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 14,
+                    fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  description,
+                  style: const TextStyle(color: _muted, fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${_notificationCategory5(n)} · ${_day(n.date)}',
+                  style: const TextStyle(color: _muted, fontSize: 11),
+                ),
+              ]),
+            ),
+            if (unread)
+              Semantics(
+                label: 'Unread notification',
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.only(left: 6, top: 6),
+                  decoration: const BoxDecoration(
+                    color: _rust,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            PopupMenuButton<String>(
+              tooltip: 'Update options',
+              icon: const Icon(Icons.more_vert, color: _muted, size: 20),
+              onSelected: (value) => d.change(() {
+                if (value == 'remove') {
+                  d.notices.remove(n);
+                  d.readNotices.remove(n.id);
+                } else if (unread) {
+                  d.readNotices.add(n.id);
+                } else {
+                  d.readNotices.remove(n.id);
+                }
+              }),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'read',
+                  child: Text(unread ? 'Mark as read' : 'Mark as unread'),
+                ),
+                const PopupMenuItem(
+                  value: 'remove',
+                  child: Text('Remove update'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 Widget _profile5(_OwnerHomeScreenState o) {
@@ -960,11 +1175,7 @@ Widget _profile5(_OwnerHomeScreenState o) {
     Row(
       children: [
         const Expanded(
-          child: _Heading(
-            'My profile',
-            'Manage your PetCare account',
-            serif: true,
-          ),
+          child: _Heading('My profile', 'Manage your PetCare account'),
         ),
         IconButton(
           tooltip: 'Settings',
@@ -1012,13 +1223,27 @@ Widget _profile5(_OwnerHomeScreenState o) {
         const Divider(color: _line),
         _item(
           'Switch account',
-          'Pet Owner',
+          'Add or switch account types',
           Icons.swap_horiz,
-          () => o._empty(
-            'Switch account',
-            'Only the pet owner workspace is available in this preview.',
-            Icons.swap_horiz,
-          ),
+          () async {
+            if (!PetCareAuth.testing && s.id.startsWith('firebase_')) {
+              if (o._restoringLocalWorkspace) return;
+              await o._workspace.schedule();
+              if (!o.mounted) return;
+              try {
+                await OwnerLocalAccountStore.saveSession(s);
+              } catch (_) {
+                if (o.mounted) ScaffoldMessenger.of(o.context).showSnackBar(const SnackBar(content: Text('Could not save your profile. Please try again.')));
+                return;
+              }
+              if (o.mounted) o.context.go(AppRoutes.accountType, extra: s);
+              return;
+            }
+            if (!o.mounted) return;
+            await Navigator.of(o.context).push<void>(
+              MaterialPageRoute<void>(builder: (_) => ClinicWorkspace(accountId: s.id, email: s.email, name: s.name)),
+            );
+          },
         ),
       ]),
     ),
@@ -1054,7 +1279,7 @@ Widget _profile5(_OwnerHomeScreenState o) {
           () => f.page('My listings', _myListings4(f)),
         ),
         _item(
-          'Activity',
+          'Notifications',
           'Notifications and updates',
           Icons.notifications_none,
           o._notifications,
@@ -1090,7 +1315,11 @@ Widget _profile5(_OwnerHomeScreenState o) {
 }
 
 Future<void> _editProfile5(_OwnerHomeScreenState o) async {
-  await o._open('Personal information', _PersonalInformationForm6(owner: o));
+  await o._open(
+    'Personal information',
+    _PersonalInformationForm6(owner: o),
+    scrollContent: false,
+  );
 }
 
 void _settings5(_OwnerHomeScreenState o) => o._open(
@@ -1114,14 +1343,14 @@ void _settings5(_OwnerHomeScreenState o) => o._open(
       Icons.lock_outline,
       () => o._empty(
         'Privacy and access',
-        'No data is sent to a server. Demo profile and workspace files are stored on this device and are not encrypted. Do not use real sensitive personal or medical information.',
+        'Your account identity and name are synced. Pet and clinic workspaces are still local previews and are not encrypted. Do not use real medical information.',
         Icons.lock_outline,
       ),
     ),
-    _item('Sign out', 'End this preview session', Icons.logout, () async {
+    _item('Sign out', 'Sign out of your account', Icons.logout, () async {
       await o._workspace.schedule();
       try {
-        await OwnerLocalAccountStore.signOut();
+        await PetCareAuth.signOut();
         if (o.mounted) o.context.go(AppRoutes.signIn);
       } catch (_) {
         if (o.mounted) {

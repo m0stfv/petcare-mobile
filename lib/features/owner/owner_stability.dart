@@ -3,7 +3,13 @@ part of 'owner_home_screen.dart';
 int _localSequence = 0;
 String _newLocalId() =>
     '${DateTime.now().microsecondsSinceEpoch}-${_localSequence++}';
-int _demoStock(_Product p) => OwnerPreviewRules.stockForCategory(p.category);
+int _demoStock(_Product p) {
+  for (final option in p.catalogProduct.options) {
+    if (option.label == p.optionLabel) return option.stock;
+  }
+  return OwnerPreviewRules.stockForCategory(p.category);
+}
+
 int? _deliveryFee6(String store, String address) =>
     OwnerPreviewRules.deliveryFee(store, address);
 bool _publicListing6(_Listing a) => OwnerPreviewRules.publicListing(a.status);
@@ -360,6 +366,7 @@ class _PersonalInformationForm6State extends State<_PersonalInformationForm6> {
       ..profilePhoto = _photo;
 
     try {
+      await PetCareAuth.saveProfile(candidate);
       await OwnerLocalAccountStore.saveSession(candidate);
       session
         ..name = candidate.name
@@ -380,154 +387,243 @@ class _PersonalInformationForm6State extends State<_PersonalInformationForm6> {
     }
   }
 
-  Widget _photoEditor() => Center(
-    child: Column(
-      children: [
-        InkWell(
-          onTap: _pickingPhoto ? null : _changePhoto,
-          borderRadius: BorderRadius.circular(70),
-          child: Stack(
-            children: [
-              CircleAvatar(
-                radius: 54,
-                backgroundColor: _peach,
-                backgroundImage: _photo == null ? null : MemoryImage(_photo!),
-                child: _photo == null
-                    ? const Icon(
-                        Icons.person_outline_rounded,
-                        color: _rust,
-                        size: 54,
-                      )
-                    : null,
-              ),
-              Positioned(
-                right: 0,
-                bottom: 2,
-                child: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: _rust,
-                  child: _pickingPhoto
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(
-                          Icons.camera_alt_outlined,
-                          color: Colors.white,
-                          size: 18,
-                        ),
+  Future<void> _chooseGovernorate() async {
+    String query = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Select governorate'),
+          content: SizedBox(
+            width: 320,
+            height: 330,
+            child: Column(
+              children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Search governorates',
+                  ),
+                  onChanged: (value) =>
+                      update(() => query = value.toLowerCase().trim()),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView(
+                    children: [
+                      for (final name in _governorates6.where(
+                        (name) => name.toLowerCase().contains(query),
+                      ))
+                        ListTile(
+                          title: Text(name),
+                          trailing: name == _governorate
+                              ? const Icon(Icons.check, color: _rust)
+                              : null,
+                          onTap: () => Navigator.pop(dialogContext, name),
+                        ),
+                      if (!_governorates6.any(
+                        (name) => name.toLowerCase().contains(query),
+                      ))
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('No matching governorates'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+          ],
         ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: _pickingPhoto ? null : _changePhoto,
-          child: const Text(
-            'Change profile photo',
-            style: TextStyle(color: _rust, fontWeight: FontWeight.w700),
-          ),
-        ),
-      ],
+      ),
+    );
+    if (mounted && result != null) setState(() => _governorate = result);
+  }
+
+  Widget _profileField(
+    String label,
+    TextEditingController controller,
+    IconData icon, {
+    TextInputType? keyboard,
+    bool readOnly = false,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: controller,
+      readOnly: readOnly,
+      keyboardType: keyboard,
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, color: _muted),
+        fillColor: Colors.white,
+      ),
     ),
   );
 
   @override
-  Widget build(BuildContext context) => _column([
-    _box(
-      color: Colors.white,
-      child: _column([
-        _photoEditor(),
-        const Center(
-          child: Text(
-            'Your PetCare profile',
-            style: TextStyle(
-              color: _ink,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        const Center(
-          child: Text(
-            'Keep your contact details up to date.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: _muted, fontSize: 13),
-          ),
-        ),
-      ]),
-    ),
-    _gap(),
-    const _Section('Personal details'),
-    _gap(),
-    _field('Full name', _name),
-    _field('Email address', _email),
-    _field('Phone number (optional)', _phone),
-    _gap(),
-    const _Section('Location'),
-    _gap(),
-    _box(
-      child: _column([
-        const Text(
-          'Country',
-          style: TextStyle(color: _muted, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 7),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
-          decoration: BoxDecoration(
-            color: _soft,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _line),
-          ),
-          child: const Row(
-            children: [
-              Icon(Icons.location_on_outlined, color: _rust, size: 19),
-              SizedBox(width: 8),
-              Text(
-                'Egypt',
-                style: TextStyle(color: _ink, fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) => Column(
+    children: [
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          children: [
+            _box(
+              color: _peach,
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 34,
+                    backgroundColor: Colors.white,
+                    backgroundImage: _photo == null
+                        ? null
+                        : MemoryImage(_photo!),
+                    child: _photo == null
+                        ? const Icon(
+                            Icons.person_outline_rounded,
+                            color: _rust,
+                            size: 36,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: _column([
+                      Text(
+                        widget.owner.session.name.isEmpty
+                            ? 'Your PetCare profile'
+                            : widget.owner.session.name,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
+                        ),
+                      ),
+                      const Text(
+                        'Pet Owner',
+                        style: TextStyle(color: _muted, fontSize: 12),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _pickingPhoto ? null : _changePhoto,
+                          icon: const Icon(Icons.camera_alt_outlined, size: 20),
+                          label: Text(
+                            _pickingPhoto
+                                ? 'Loading...'
+                                : 'Change profile photo',
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            _gap(),
+            const _Section('Personal details'),
+            _gap(),
+            _profileField('Full name', _name, Icons.person_outline),
+            _profileField(
+              'Email address',
+              _email,
+              Icons.mail_outline,
+              keyboard: TextInputType.emailAddress,
+              readOnly: widget.owner.session.id.startsWith('firebase_'),
+            ),
+            _profileField(
+              'Phone number (optional)',
+              _phone,
+              Icons.phone_outlined,
+              keyboard: TextInputType.phone,
+            ),
+            _gap(),
+            const _Section('Location'),
+            _gap(),
+            _box(
+              child: _column([
+                const Text(
+                  'Country',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+                const SizedBox(height: 6),
+                const Row(
+                  children: [
+                    Icon(Icons.location_on_outlined, color: _rust),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Egypt',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Icon(Icons.lock_outline, color: _muted, size: 18),
+                  ],
+                ),
+                const Divider(color: _line, height: 28),
+                const Text(
+                  'Governorate',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton(
+                  onPressed: _chooseGovernorate,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.map_outlined, color: _rust),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _governorate ?? 'Select governorate',
+                          style: const TextStyle(color: _ink),
+                        ),
+                      ),
+                      const Icon(Icons.keyboard_arrow_down, color: _muted),
+                    ],
+                  ),
+                ),
+                _gap(),
+                _profileField(
+                  'City / district',
+                  _city,
+                  Icons.location_city_outlined,
+                ),
+              ]),
+            ),
+          ],
         ),
-        _gap(),
-        const Text(
-          'Governorate',
-          style: TextStyle(color: _muted, fontWeight: FontWeight.w600),
-        ),
-        _gap(),
-        _chips(
-          _governorates6,
-          _governorate ?? '',
-          (value) => setState(() => _governorate = value),
-        ),
-        _gap(),
-        _field('City / district', _city),
-      ]),
-    ),
-    if (_error.isNotEmpty) ...[
-      _gap(),
-      Text(_error, style: const TextStyle(color: _rust)),
-    ],
-    _gap(),
-    _primary(
-      _saving ? 'Saving...' : 'Save changes',
-      _saving ? () {} : _save,
-      key: const Key('personal_information_save'),
-    ),
-    const SizedBox(height: 8),
-    const Center(
-      child: Text(
-        'Saved locally on this device only.',
-        style: TextStyle(color: _muted, fontSize: 12),
       ),
-    ),
-  ]);
+      Material(
+        color: Colors.white,
+        elevation: 3,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          child: _column([
+            if (_error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(_error, style: const TextStyle(color: _rust)),
+              ),
+            FilledButton(
+              key: const Key('personal_information_save'),
+              onPressed: _saving ? null : _save,
+              child: Text(_saving ? 'Saving...' : 'Save changes'),
+            ),
+            const SizedBox(height: 6),
+            const Center(
+              child: Text(
+                'Saved locally on this device only.',
+                style: TextStyle(color: _muted, fontSize: 12),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ],
+  );
 }

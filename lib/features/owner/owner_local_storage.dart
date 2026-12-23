@@ -9,6 +9,7 @@ class _LocalWorkspace {
   bool blocked = false;
   String error = '';
   Future<void> _queue = Future<void>.value();
+  String? _lastQueuedSnapshot;
 
   Future<File> _file() async {
     final id = owner.session.id;
@@ -39,23 +40,24 @@ class _LocalWorkspace {
     return _attachments(file).hydrate(raw);
   }
 
-  Future<void> schedule() {
+  Future<void> schedule({bool force = false}) {
     if (!enabled || blocked) return Future<void>.value();
-    Map<String, dynamic> snapshot;
+    String snapshot;
     try {
-      // Capture the current values before waiting for an earlier write.
-      snapshot = _map6(
-        jsonDecode(jsonEncode(_snapshot6(owner.session, owner._demo))),
-      );
+      // Capture immutable values now; decode only when the queued write runs.
+      snapshot = jsonEncode(_snapshot6(owner.session, owner._demo));
     } catch (_) {
       error = 'Could not encode the demo workspace.';
       return Future<void>.value();
     }
+    if (!force && snapshot == _lastQueuedSnapshot) return _queue;
+    // Avoid retaining a second large attachment-heavy JSON string in memory.
+    _lastQueuedSnapshot = snapshot.length <= 1024 * 1024 ? snapshot : null;
     _queue = _queue.then((_) async {
       try {
         final file = await _file();
         final files = _attachments(file);
-        final committed = await files.externalize(snapshot);
+        final committed = await files.externalize(_map6(jsonDecode(snapshot)));
         final encoded = jsonEncode(committed);
         if (utf8.encode(encoded).length > 64 * 1024 * 1024) {
           throw StateError('Demo storage exceeds 64 MB');
@@ -73,6 +75,7 @@ class _LocalWorkspace {
           // Saving succeeded; unused attachments can be cleaned later.
         }
       } catch (_) {
+        if (_lastQueuedSnapshot == snapshot) _lastQueuedSnapshot = null;
         error = 'Could not save the local workspace. Check device storage.';
       }
     });
@@ -138,6 +141,7 @@ class _LocalWorkspace {
   }
 
   void _apply(OwnerSession session, _OwnerDemo demo) {
+    _lastQueuedSnapshot = null;
     enabled = false;
     // The account store owns identity and profile fields. A workspace only
     // restores its pet-related data, never the current account's identity.
@@ -156,6 +160,7 @@ class _LocalWorkspace {
   Future<void> clear() async {
     enabled = false;
     await _queue;
+    _lastQueuedSnapshot = null;
     final file = await _file();
     if (await file.exists()) await file.delete();
     final temp = File('${file.path}.tmp');
@@ -207,11 +212,7 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
   Widget build(BuildContext context) {
     final w = widget.owner._workspace;
     return _column([
-      const _Heading(
-        'Local demo workspace',
-        'Automatic on-device saving',
-        serif: true,
-      ),
+      const _Heading('Local demo workspace', 'Automatic on-device saving'),
       _status5(
         'Demo data only',
         'Your Pet Owner preview data is saved automatically for this local profile on this device. This file is not encrypted and is not secure account storage. Use demo data only.',
@@ -239,7 +240,7 @@ class _WorkspacePanelState extends State<_WorkspacePanel> {
                 if (!mounted) return;
                 await run(() async {
                   w.enabled = true;
-                  await w.schedule();
+                  await w.schedule(force: true);
                 }, 'Workspace saved. Changes will be saved automatically.');
               },
         child: const Text('Save now'),
@@ -304,19 +305,23 @@ Map<String, dynamic> _pet6(OwnerPet p) => {
   'notes': p.notes,
   'conditions': p.conditions,
   'weight': p.weight,
+  'clinicLinkId': p.clinicLinkId,
   'photo': _bytes6(p.photo),
 };
-OwnerPet _readPet6(Map<String, dynamic> m) => OwnerPet(
-  name: m['name'],
-  species: m['species'],
-  breed: m['breed'],
-  age: m['age'],
-  gender: m['gender'],
-  neutered: m['neutered'],
-  notes: m['notes'],
-  conditions: _strings6(m['conditions']),
-  photo: _readBytes6(m['photo']),
-)..weight = m['weight'];
+OwnerPet _readPet6(Map<String, dynamic> m) =>
+    OwnerPet(
+        name: m['name'],
+        species: m['species'],
+        breed: m['breed'],
+        age: m['age'],
+        gender: m['gender'],
+        neutered: m['neutered'],
+        notes: m['notes'],
+        conditions: _strings6(m['conditions']),
+        photo: _readBytes6(m['photo']),
+      )
+      ..weight = m['weight']
+      ..clinicLinkId = m['clinicLinkId'] as String? ?? '';
 Map<String, dynamic> _care6(_Care r) => {
   'id': r.id,
   'source': r.sourceRecordId,

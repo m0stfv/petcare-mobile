@@ -16,6 +16,8 @@ class OwnerLocalAccountStore {
   static String? _memoryJson;
   static File? _fileOverride;
 
+  static bool get testingStoreActive => _memoryJson != null || _fileOverride != null;
+
   // Explicit test seams: production always uses application support storage.
   @visibleForTesting
   static void useMemoryStoreForTesting() {
@@ -152,7 +154,7 @@ class OwnerLocalAccountStore {
         final value = entry.value;
         if (value is Map) {
           final account = Map<String, dynamic>.from(value);
-          if (normalizeEmail(account['email'] as String? ?? '') == normalized) {
+          if (!entry.key.startsWith('firebase_') && normalizeEmail(account['email'] as String? ?? '') == normalized) {
             return _decodeAccount(entry.key, account);
           }
         }
@@ -165,6 +167,26 @@ class OwnerLocalAccountStore {
       return session;
     },
   );
+
+  // Firebase-backed profiles are keyed by verified UID, never by email.
+  static Future<OwnerSession> findOrCreateById(String id, String email) => _serialized(() async {
+    if (!RegExp(r'^firebase_[a-f0-9]{64}$').hasMatch(id)) {
+      throw const FormatException('Invalid authenticated account identifier.');
+    }
+    final store = await _readStore();
+    final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
+    final raw = accounts[id];
+    if (raw is Map) {
+      final session = await _decodeAccount(id, raw);
+      session.email = normalizeEmail(email);
+      return session;
+    }
+    final session = OwnerSession(id: id, email: normalizeEmail(email));
+    accounts[id] = session.toJson();
+    store['accounts'] = accounts;
+    await _writeStore(store);
+    return session;
+  });
 
   static Future<OwnerSession?> restoreActiveSession() => _serialized(() async {
     final store = await _readStore();
@@ -181,14 +203,17 @@ class OwnerLocalAccountStore {
     bool activate = false,
   }) {
     if (session.id.isEmpty) session.id = newLocalId();
-    final snapshot = OwnerSession.fromJson(session.toJson());
+    final snapshot = session.toJson();
+    final id = session.id;
+    final email = normalizeEmail(session.email);
     return _serialized(() async {
       final store = await _readStore();
       final accounts = Map<String, dynamic>.from(store['accounts'] as Map);
-      final email = normalizeEmail(snapshot.email);
       for (final entry in accounts.entries) {
         final value = entry.value;
-        if (entry.key != snapshot.id &&
+        if (entry.key != id &&
+            !id.startsWith('firebase_') &&
+            !entry.key.startsWith('firebase_') &&
             value is Map &&
             email.isNotEmpty &&
             normalizeEmail(value['email'] as String? ?? '') == email) {
@@ -197,18 +222,22 @@ class OwnerLocalAccountStore {
           );
         }
       }
-      final previous = accounts[snapshot.id];
-      if (previous is Map && previous['id'] != snapshot.id) {
+      final previous = accounts[id];
+      if (previous is Map && previous['id'] != id) {
         throw const FormatException('Local account identity mismatch.');
       }
-      final files = _memoryJson == null
-          ? await _attachments(snapshot.id)
-          : null;
-      final data = snapshot.toJson();
-      final committed = files == null ? data : await files.externalize(data);
-      accounts[snapshot.id] = committed;
+      final files = _memoryJson == null ? await _attachments(id) : null;
+      final committed = files == null
+          ? snapshot
+          : await files.externalize(snapshot);
+      if (previous != null &&
+          jsonEncode(previous) == jsonEncode(committed) &&
+          (!activate || store['activeId'] == id)) {
+        return;
+      }
+      accounts[id] = committed;
       store['accounts'] = accounts;
-      if (activate) store['activeId'] = snapshot.id;
+      if (activate) store['activeId'] = id;
       await _writeStore(store);
       if (files != null) {
         try {

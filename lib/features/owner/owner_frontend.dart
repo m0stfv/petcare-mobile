@@ -1,6 +1,14 @@
 part of 'owner_home_screen.dart';
 
 // Local preview only. None of these sample listings are real businesses.
+// A seller-defined purchasable option. The label may describe a combination
+// (e.g. size + color). Demo prices and stock are not live inventory.
+class _ProductOption {
+  const _ProductOption(this.label, this.price, this.stock);
+  final String label;
+  final int price, stock;
+}
+
 class _Product {
   const _Product(
     this.name,
@@ -9,9 +17,48 @@ class _Product {
     this.price,
     this.icon, {
     this.variant = '',
+    this.optionTitle = 'Options',
+    this.options = const [],
   });
   final String name, category, store, variant;
-  String get displayName => variant.isEmpty ? name : '$name · $variant';
+  final String optionTitle;
+  final List<_ProductOption> options;
+  _Product get catalogProduct => _products.firstWhere(
+    (p) => p.name == name && p.store == store,
+    orElse: () => this,
+  );
+  _ProductOption? get defaultOption {
+    final base = catalogProduct;
+    for (final option in base.options) {
+      if (option.price == base.price) return option;
+    }
+    return base.options.isEmpty ? null : base.options.first;
+  }
+
+  String get optionLabel =>
+      variant.isEmpty ? (defaultOption?.label ?? '') : variant;
+  String get displayName => optionLabel.isEmpty ? name : '$name · $optionLabel';
+  bool sameStock(_Product other) =>
+      name == other.name &&
+      store == other.store &&
+      optionLabel == other.optionLabel;
+  _Product withOption(_ProductOption option) {
+    final base = catalogProduct;
+    // Preserve the existing default catalog key for legacy carts and orders.
+    if (option.label == base.defaultOption?.label &&
+        option.price == base.price) {
+      return base;
+    }
+    return _Product(
+      name,
+      category,
+      store,
+      option.price,
+      icon,
+      variant: option.label,
+    );
+  }
+
   @override
   bool operator ==(Object other) =>
       other is _Product &&
@@ -43,10 +90,46 @@ const _products = [
     'Paw Mart',
     950,
     Icons.restaurant_outlined,
+    optionTitle: 'Pack size',
+    options: [
+      _ProductOption('1 kg', 280, 12),
+      _ProductOption('4 kg', 950, 12),
+      _ProductOption('10 kg', 1950, 12),
+    ],
   ),
-  _Product('Rope chew toy', 'Toys', 'Paw Mart', 180, Icons.toys_outlined),
-  _Product('Cat dry food', 'Food', 'Pet Zone', 420, Icons.restaurant_outlined),
-  _Product('Grooming brush', 'Care', 'Pet Zone', 140, Icons.spa_outlined),
+  _Product(
+    'Rope chew toy',
+    'Toys',
+    'Paw Mart',
+    180,
+    Icons.toys_outlined,
+    optionTitle: 'Size',
+    options: [
+      _ProductOption('Medium', 180, 8),
+      _ProductOption('Large', 240, 8),
+    ],
+  ),
+  _Product(
+    'Cat dry food',
+    'Food',
+    'Pet Zone',
+    420,
+    Icons.restaurant_outlined,
+    optionTitle: 'Pack size',
+    options: [_ProductOption('1 kg', 420, 12), _ProductOption('2 kg', 780, 12)],
+  ),
+  _Product(
+    'Grooming brush',
+    'Care',
+    'Pet Zone',
+    140,
+    Icons.spa_outlined,
+    optionTitle: 'Size',
+    options: [
+      _ProductOption('Standard', 140, 8),
+      _ProductOption('Large', 190, 8),
+    ],
+  ),
   _Product(
     'Pet first aid kit',
     'Health',
@@ -63,8 +146,10 @@ class _Clinic {
     this.doctor,
     this.rating,
     this.distance,
-    this.open,
-  );
+    this.open, {
+    this.services = _services4,
+  });
+  final List<String> services;
   final String name, area, doctor, rating;
   final double distance;
   final bool open;
@@ -78,6 +163,7 @@ const _clinicsData = [
     '4.8',
     1.2,
     true,
+    services: _extendedServices4,
   ),
   _Clinic('Vet Care Center', 'Heliopolis', 'Dr. Omar Hassan', '4.6', 4.5, true),
   _Clinic('Pet Wellness Clinic', 'Maadi', 'Dr. Nour Ali', '4.5', 9.0, false),
@@ -254,17 +340,27 @@ class _OwnerDemo extends ChangeNotifier {
     notifyListeners();
   }
 
-  int available(_Product p) =>
-      (_demoStock(p) -
-              orders
-                  .where((o) => o.status != 'Cancelled')
-                  .fold<int>(0, (sum, o) => sum + (o.items[p] ?? 0)))
-          .clamp(0, 999)
-          .toInt();
+  int available(_Product p) {
+    final sold = orders
+        .where((o) => o.status != 'Cancelled')
+        .fold<int>(
+          0,
+          (sum, o) =>
+              sum +
+              o.items.entries
+                  .where((e) => p.sameStock(e.key))
+                  .fold<int>(0, (n, e) => n + e.value),
+        );
+    return (_demoStock(p) - sold).clamp(0, 999).toInt();
+  }
+
+  int inCart(_Product p) => cart.entries
+      .where((e) => p.sameStock(e.key))
+      .fold<int>(0, (n, e) => n + e.value);
+  int remaining(_Product p) => (available(p) - inCart(p)).clamp(0, 999).toInt();
+  bool get cartStockValid => cart.keys.every((p) => inCart(p) <= available(p));
   bool add(_Product p, [int count = 1]) {
-    if (count <= 0 || (cart[p] ?? 0) + count > available(p)) {
-      return false;
-    }
+    if (count <= 0 || count > remaining(p)) return false;
     change(() => cart[p] = (cart[p] ?? 0) + count);
     return true;
   }
@@ -273,21 +369,18 @@ class _OwnerDemo extends ChangeNotifier {
     final n = (cart[p] ?? 0) + delta;
     if (n <= 0) {
       cart.remove(p);
-    } else if (n <= available(p)) {
+    } else if (delta <= 0 || delta <= remaining(p)) {
       cart[p] = n;
     }
   });
+
   int get total =>
       cart.entries.fold<int>(0, (sum, e) => sum + e.key.price * e.value);
   int get count => cart.values.fold<int>(0, (sum, n) => sum + n);
   void reorder(_Order order) => change(() {
     for (final e in order.items.entries) {
-      final n = ((cart[e.key] ?? 0) + e.value)
-          .clamp(0, available(e.key))
-          .toInt();
-      if (n > 0) {
-        cart[e.key] = n;
-      }
+      final n = e.value.clamp(0, remaining(e.key)).toInt();
+      if (n > 0) cart[e.key] = (cart[e.key] ?? 0) + n;
     }
   });
 }
@@ -362,7 +455,21 @@ class _OwnerFlows {
   final _OwnerHomeScreenState owner;
   _OwnerDemo get d => owner._demo;
   OwnerSession get session => owner.session;
-  Future<void> page(String title, Widget child) => owner._open(title, child);
+  Future<void> page(
+    String title,
+    Widget child, {
+    int? navigationTab,
+    bool scrollContent = true,
+    bool persistentNavigation = false,
+    List<Widget>? actions,
+  }) => owner._open(
+    title,
+    child,
+    navigationTab: navigationTab,
+    scrollContent: scrollContent,
+    persistentNavigation: persistentNavigation,
+    actions: actions,
+  );
   Widget live(Widget Function(BuildContext) build) =>
       AnimatedBuilder(animation: d, builder: (context, _) => build(context));
   void notice(BuildContext context, String text) =>
@@ -509,9 +616,13 @@ class _OwnerFlows {
 
   Future<void> calendar() => page('Pet calendar', _Calendar5(flows: this));
   Future<void> clinics() =>
-      page('Find a veterinarian', _ClinicList(flows: this));
-  Future<void> clinic(_Clinic c) =>
-      page('Clinic details', _ClinicDetails4(flows: this, clinic: c));
+      page('Find a veterinarian', _ClinicList(flows: this), navigationTab: 1);
+  Future<void> clinic(_Clinic c) => page(
+    'Clinic details',
+    _ClinicDetails4(flows: this, clinic: c),
+    navigationTab: 1,
+    scrollContent: false,
+  );
   Future<void> book(
     _Clinic c, {
     _Booking? previous,
@@ -529,6 +640,81 @@ class _OwnerFlows {
       reschedule: reschedule,
     ),
   );
+  Future<void> localClinicPortal({bool bookings = false}) async {
+    Future<void> persist() async {
+      if (owner._workspace.blocked) {
+        throw StateError('Local workspace is protected.');
+      }
+      await OwnerLocalAccountStore.saveSession(session);
+      await owner._workspace.schedule(force: true);
+      if (owner._workspace.error.isNotEmpty) {
+        throw StateError(owner._workspace.error);
+      }
+    }
+
+    await Navigator.of(owner.context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ClinicOwnerPortal(
+          session: session,
+          showBookings: bookings,
+          persistPet: persist,
+          importReport: (pet, report, booking, clinic, doctor) async {
+            if (owner._workspace.blocked) {
+              throw StateError('Local workspace is protected.');
+            }
+            final id = 'local-clinic:${booking['id']}';
+            final records = d.care(pet, false);
+            if (!records.any((r) => r.reportBookingId == id)) {
+              final record =
+                  _Care(
+                      booking['serviceName'] ?? 'Clinic visit',
+                      'Visits',
+                      ClinicData.date(booking['date']!),
+                      booking['note'] ?? '',
+                    )
+                    ..reportBookingId = id
+                    ..clinic = clinic
+                    ..vetName = doctor
+                    ..clinicalFindings = report['findings'] ?? ''
+                    ..diagnosis = report['diagnosis'] ?? ''
+                    ..recommendations = [
+                      for (final key in [
+                        'treatment',
+                        'prescription',
+                        'vaccination',
+                        'lab',
+                        'instructions',
+                      ])
+                        if ((report[key] ?? '').isNotEmpty)
+                          '$key: ${report[key]}',
+                    ].join('\n')
+                    ..visitWeight = double.tryParse(report['weight'] ?? '')
+                    ..nextDose = (report['followup'] ?? '').isEmpty
+                        ? null
+                        : ClinicData.date(report['followup']!);
+              final path = report['attachmentPath'] ?? '';
+              if (path.isNotEmpty) {
+                final file = File(path);
+                if (await file.exists() &&
+                    await file.length() <= 10 * 1024 * 1024) {
+                  record.document = await file.readAsBytes();
+                  record.documentName =
+                      report['attachmentName'] ?? 'Medical attachment';
+                }
+              }
+              d.change(
+                () => records.add(record),
+                'Local clinic report saved',
+                id,
+              );
+            }
+            await persist();
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> bookings() =>
       page('My bookings', _ActivityList(flows: this, orders: false));
   Future<void> booking(_Booking b) => page(
@@ -546,7 +732,7 @@ class _OwnerFlows {
           b.clinic.name,
         ),
         _gap(),
-        _Heading(b.service, b.pet.name, serif: true),
+        _Heading(b.service, b.pet.name),
         _bookingSummary4(
           b.clinic,
           b.pet,
@@ -679,6 +865,7 @@ class _OwnerFlows {
   Future<void> catalog([String category = 'All']) => owner._open(
     'Pet essentials',
     _Catalog(flows: this, initial: category),
+    actions: [_cartAction(this)],
     bottomNavigationBar: live(
       (context) => SafeArea(
         top: false,
@@ -692,8 +879,22 @@ class _OwnerFlows {
   Future<void> product(_Product p) {
     d.recent.remove(p);
     d.recent.insert(0, p);
-    return page('Product details', _ProductDetail(flows: this, product: p));
+    return page(
+      'Product details',
+      _ProductDetail(flows: this, product: p),
+      navigationTab: 3,
+      persistentNavigation: true,
+      scrollContent: false,
+      actions: [_cartAction(this)],
+    );
   }
+
+  Future<void> storeProfile(String store) => page(
+    store,
+    _StoreProfile5(flows: this, store: store),
+    actions: [_cartAction(this)],
+    navigationTab: 3,
+  );
 
   Future<void> cart() => page(
     'Your cart',
@@ -727,7 +928,7 @@ class _OwnerFlows {
                   Text('${e.value}'),
                   IconButton(
                     tooltip: 'Increase ${e.key.name}',
-                    onPressed: e.value >= d.available(e.key)
+                    onPressed: d.remaining(e.key) <= 0
                         ? null
                         : () => d.quantity(e.key, 1),
                     icon: const Icon(Icons.add),
@@ -745,7 +946,11 @@ class _OwnerFlows {
           _gap(),
           _Section('Subtotal · ${_money(d.total)}'),
           _gap(),
-          _primary('Checkout', () => page('Checkout', _Checkout(flows: this))),
+          _primary(
+            'Checkout',
+            () =>
+                page('Checkout', _Checkout(flows: this), scrollContent: false),
+          ),
         ],
         OutlinedButton(
           onPressed: catalog,
@@ -889,7 +1094,8 @@ class _OwnerFlows {
       ]),
     ),
   );
-  Future<void> notifications() => page('Activity', _Activity5(flows: this));
+  Future<void> notifications() =>
+      page('Notifications', _Activity5(flows: this));
   Future<void> search() => page(
     'Search',
     _OwnerSearch(
@@ -1015,6 +1221,12 @@ class _ClinicListState extends State<_ClinicList> {
       list.sort((a, b) => a.distance.compareTo(b.distance));
     }
     return _column([
+      OutlinedButton.icon(
+        onPressed: () => widget.flows.localClinicPortal(),
+        icon: const Icon(Icons.medical_services_outlined),
+        label: const Text('Local clinic directory'),
+      ),
+      _gap(),
       _demoNote(),
       _gap(),
       TextField(
@@ -1133,6 +1345,33 @@ class _MapSketch extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+Widget _bookingSelection(
+  String label,
+  String value,
+  IconData icon, {
+  required String subtitle,
+  VoidCallback? onChange,
+}) => _box(
+  child: Row(
+    children: [
+      _iconTile(icon),
+      const SizedBox(width: 12),
+      Expanded(
+        child: _column([
+          Text(label, style: const TextStyle(color: _muted, fontSize: 12)),
+          Text(
+            value,
+            style: const TextStyle(color: _ink, fontWeight: FontWeight.w700),
+          ),
+          Text(subtitle, style: const TextStyle(color: _muted, fontSize: 12)),
+        ]),
+      ),
+      if (onChange != null)
+        TextButton(onPressed: onChange, child: const Text('Change')),
+    ],
+  ),
+);
+
 class _BookingForm extends StatefulWidget {
   const _BookingForm({
     required this.flows,
@@ -1157,6 +1396,12 @@ class _BookingFormState extends State<_BookingForm> {
   String time = '';
   late DateTime date;
   bool review = false, submitting = false;
+  bool _changeService = false, _changeDoctor = false;
+  bool get _hasService =>
+      widget.initialService != null || widget.previous != null;
+  bool get _hasDoctor =>
+      widget.initialDoctor != null ||
+      (widget.previous?.doctor.isNotEmpty ?? false);
   final note = TextEditingController();
   DateTime get today => DateUtils.dateOnly(DateTime.now());
   @override
@@ -1168,7 +1413,8 @@ class _BookingFormState extends State<_BookingForm> {
         : pets.isEmpty
         ? null
         : pets.first;
-    service = widget.initialService ?? old?.service ?? 'General checkup';
+    service =
+        widget.initialService ?? old?.service ?? widget.clinic.services.first;
     doctor =
         widget.initialDoctor ??
         ((old?.doctor.isNotEmpty ?? false)
@@ -1278,7 +1524,6 @@ class _BookingFormState extends State<_BookingForm> {
       review
           ? 'Step 2 of 2 · Review booking'
           : 'Step 1 of 2 · Appointment details',
-      serif: true,
     ),
     LinearProgressIndicator(
       value: review ? 1 : 0.5,
@@ -1308,15 +1553,32 @@ class _BookingFormState extends State<_BookingForm> {
         child: const Text('Edit details'),
       ),
     ] else ...[
-      const _Section('Select service'),
-      _gap(),
-      for (final s in (widget.reschedule ? [service] : _services4))
-        _choice4(
-          s,
-          _money(_fee4(s)),
-          s == service,
-          () => setState(() => service = s),
-        ),
+      if (widget.reschedule || (_hasService && !_changeService))
+        _bookingSelection(
+          'Selected service',
+          service,
+          Icons.medical_services_outlined,
+          subtitle: 'Estimated ${_money(_fee4(service))}',
+          onChange: widget.reschedule
+              ? null
+              : () => setState(() => _changeService = true),
+        )
+      else ...[
+        const _Section('Select service'),
+        _gap(),
+        for (final s in widget.clinic.services)
+          _choice4(
+            s,
+            _money(_fee4(s)),
+            s == service,
+            () => setState(() {
+              service = s;
+              if (_hasService) {
+                _changeService = false;
+              }
+            }),
+          ),
+      ],
       _gap(),
       const _Section('Who needs care?'),
       _gap(),
@@ -1344,18 +1606,34 @@ class _BookingFormState extends State<_BookingForm> {
           'Return to My pets before booking.',
         ),
       _gap(),
-      const _Section('Select doctor'),
-      _gap(),
-      for (final name in ['Any available doctor', ..._doctors4(widget.clinic)])
-        _choice4(
-          name,
-          'Demo availability',
-          doctor == name,
-          () => setState(() {
-            doctor = name;
-            time = '';
-          }),
-        ),
+      if (_hasDoctor && !_changeDoctor)
+        _bookingSelection(
+          'Selected doctor',
+          doctor,
+          Icons.person_outline,
+          subtitle: 'Demo availability',
+          onChange: () => setState(() => _changeDoctor = true),
+        )
+      else ...[
+        const _Section('Select doctor'),
+        _gap(),
+        for (final name in [
+          'Any available doctor',
+          ..._doctors4(widget.clinic),
+        ])
+          _choice4(
+            name,
+            'Demo availability',
+            doctor == name,
+            () => setState(() {
+              doctor = name;
+              time = '';
+              if (_hasDoctor) {
+                _changeDoctor = false;
+              }
+            }),
+          ),
+      ],
       _gap(),
       _sectionLink('Choose date', chooseDate),
       Text(_day(date), style: const TextStyle(color: _muted)),
@@ -1539,8 +1817,128 @@ class _CheckoutState extends State<_Checkout> {
     super.dispose();
   }
 
+  void _useAddress(String value) {
+    // New addresses use the existing structured string format. Legacy free
+    // text is retained, but its delivery area must be explicitly confirmed.
+    final parts = value.split(',').map((x) => x.trim()).toList();
+    setState(() {
+      governorate = null;
+      area = null;
+      address.text = value;
+      if (parts.length >= 3 &&
+          (OwnerPreviewRules.deliveryAreas[parts.last]?.contains(
+                parts[parts.length - 2],
+              ) ??
+              false)) {
+        governorate = parts.last;
+        area = parts[parts.length - 2];
+        address.text = parts.take(parts.length - 2).join(', ');
+      }
+    });
+  }
+
+  Widget _addressPicker({
+    required Key key,
+    required String label,
+    required String placeholder,
+    required String? value,
+    required List<String> options,
+    required ValueChanged<String> onChanged,
+  }) => _column([
+    Text(label, style: const TextStyle(color: _muted, fontSize: 12)),
+    const SizedBox(height: 6),
+    OutlinedButton(
+      key: key,
+      onPressed: options.isEmpty
+          ? null
+          : () async {
+              final selected = await showModalBottomSheet<String>(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.white,
+                builder: (sheetContext) => SafeArea(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(sheetContext).height * .72,
+                    ),
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        _Section('Select ${label.toLowerCase()}'),
+                        _gap(),
+                        for (final option in options)
+                          ListTile(
+                            title: Text(option),
+                            trailing: option == value
+                                ? const Icon(Icons.check, color: _rust)
+                                : null,
+                            onTap: () => Navigator.pop(sheetContext, option),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+              if (selected != null && mounted) {
+                onChanged(selected);
+              }
+            },
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              value ?? placeholder,
+              style: TextStyle(color: value == null ? _muted : _ink),
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.keyboard_arrow_down, color: _muted),
+        ],
+      ),
+    ),
+  ]);
+
+  Widget _choice(
+    IconData icon,
+    String title,
+    String subtitle,
+    bool selected,
+    VoidCallback onTap,
+  ) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(12),
+    child: Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: selected ? _peach : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: selected ? _rust : _line),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: selected ? _rust : _muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _column([
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                subtitle,
+                style: const TextStyle(color: _muted, fontSize: 12),
+              ),
+            ]),
+          ),
+          Icon(
+            selected ? Icons.check_circle : Icons.radio_button_unchecked,
+            color: selected ? _rust : _muted,
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => widget.flows.live((context) {
     final d = widget.flows.d;
     final stores = d.cart.keys.map((p) => p.store).toSet();
     String method(String s) => methods[s] ?? 'Home delivery';
@@ -1556,167 +1954,278 @@ class _CheckoutState extends State<_Checkout> {
         ? null
         : _deliveryFee6(s, governorate!);
     final fee = stores.fold<int>(0, (n, s) => n + (rate(s) ?? 0));
-    final valid = stores.every((s) => rate(s) != null);
-    return _column([
-      _demoNote(),
-      _gap(),
-      const _Section('Delivery & pickup'),
-      _gap(),
-      for (final store in stores) ...[
-        _box(
-          child: _column([
-            _Section(store),
-            _chips(
-              ['Home delivery', 'Store pickup'],
-              method(store),
-              (v) => setState(() => methods[store] = v),
-            ),
-            Text(
-              method(store) == 'Home delivery'
-                  ? (rate(store) == null
-                        ? 'Choose a supported delivery area'
-                        : 'Demo delivery fee: ${_money(rate(store)!)}')
-                  : 'Free pickup from this store',
-            ),
-          ]),
-        ),
-        _gap(),
-      ],
-      if (delivering) ...[
-        const Text('Demo delivery coverage: selected areas in Cairo and Giza.'),
-        fm.DropdownButtonFormField<String>(
-          key: const Key('checkout_governorate'),
-          initialValue: governorate,
-          decoration: const fm.InputDecoration(labelText: 'Governorate'),
-          items: [
-            for (final g in OwnerPreviewRules.deliveryAreas.keys)
-              fm.DropdownMenuItem(value: g, child: Text(g)),
-          ],
-          onChanged: (value) => setState(() {
-            governorate = value;
-            area = null;
-          }),
-        ),
-        fm.DropdownButtonFormField<String>(
-          key: ValueKey('checkout_area_$governorate'),
-          initialValue: area,
-          decoration: const fm.InputDecoration(labelText: 'City / area'),
-          items: [
-            for (final a
-                in OwnerPreviewRules.deliveryAreas[governorate] ??
-                    const <String>[])
-              fm.DropdownMenuItem(value: a, child: Text(a)),
-          ],
-          onChanged: governorate == null
-              ? null
-              : (value) => setState(() => area = value),
-        ),
-        TextField(
-          controller: address,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Street, building and apartment',
-          ),
-        ),
-        if (d.addresses.isNotEmpty)
-          Wrap(
-            spacing: 6,
+    final valid = stores.isNotEmpty && stores.every((s) => rate(s) != null);
+    final stockValid = d.cartStockValid;
+    final total = d.total + fee;
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             children: [
-              for (final x in d.addresses)
-                ActionChip(
-                  label: Text(x, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onPressed: () => setState(() {
-                    // Older saved addresses are free text. Confirm area separately.
-                    address.text = x;
-                  }),
+              _demoNote(),
+              _gap(),
+              const _Heading(
+                'Review your order',
+                'Cart  /  Checkout  /  Confirmation',
+              ),
+              const _Section('Delivery & pickup'),
+              _gap(),
+              for (final store in stores) ...[
+                _box(
+                  child: _column([
+                    Row(
+                      children: [
+                        const Icon(Icons.storefront_outlined, color: _rust),
+                        const SizedBox(width: 8),
+                        Expanded(child: _Section(store)),
+                        Text(
+                          '${d.cart.entries.where((e) => e.key.store == store).fold<int>(0, (n, e) => n + e.value)} items',
+                          style: const TextStyle(color: _muted),
+                        ),
+                      ],
+                    ),
+                    _gap(),
+                    _choice(
+                      Icons.local_shipping_outlined,
+                      'Home delivery',
+                      method(store) == 'Home delivery' && rate(store) != null
+                          ? _money(rate(store)!)
+                          : 'Fee depends on delivery area',
+                      method(store) == 'Home delivery',
+                      () => setState(() => methods[store] = 'Home delivery'),
+                    ),
+                    const SizedBox(height: 8),
+                    _choice(
+                      Icons.shopping_bag_outlined,
+                      'Store pickup',
+                      'Free · Collect from this store',
+                      method(store) == 'Store pickup',
+                      () => setState(() => methods[store] = 'Store pickup'),
+                    ),
+                  ]),
+                ),
+                _gap(),
+              ],
+              if (delivering) ...[
+                const _Section('Delivery address'),
+                _gap(),
+                _box(
+                  child: _column([
+                    if (d.addresses.isNotEmpty) ...[
+                      const Text(
+                        'Saved addresses',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      for (final saved in d.addresses)
+                        TextButton(
+                          onPressed: () => _useAddress(saved),
+                          child: Text(saved, textAlign: TextAlign.start),
+                        ),
+                      const Divider(color: _line),
+                    ],
+                    const Text(
+                      'Demo coverage: selected areas in Cairo and Giza.',
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                    _gap(),
+                    _addressPicker(
+                      key: const Key('checkout_governorate'),
+                      label: 'Governorate',
+                      placeholder: 'Select governorate',
+                      value: governorate,
+                      options: OwnerPreviewRules.deliveryAreas.keys.toList(),
+                      onChanged: (value) => setState(() {
+                        if (governorate != value) {
+                          governorate = value;
+                          area = null;
+                        }
+                      }),
+                    ),
+                    _gap(),
+                    _addressPicker(
+                      key: const Key('checkout_area'),
+                      label: 'City / area',
+                      placeholder: governorate == null
+                          ? 'Select governorate first'
+                          : 'Select city / area',
+                      value: area,
+                      options:
+                          OwnerPreviewRules.deliveryAreas[governorate] ??
+                          const <String>[],
+                      onChanged: (value) => setState(() => area = value),
+                    ),
+                    _gap(),
+                    TextField(
+                      controller: address,
+                      onChanged: (_) => setState(() {}),
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Street, building and apartment',
+                      ),
+                    ),
+                    if (deliveryAddress != null &&
+                        !d.addresses.contains(deliveryAddress))
+                      TextButton.icon(
+                        onPressed: () =>
+                            d.change(() => d.addresses.add(deliveryAddress)),
+                        icon: const Icon(Icons.bookmark_border),
+                        label: const Text('Save this address'),
+                      ),
+                  ]),
+                ),
+                _gap(),
+              ],
+              const _Section('Payment method'),
+              _gap(),
+              _box(
+                child: _column([
+                  _choice(
+                    Icons.payments_outlined,
+                    'Cash on delivery',
+                    'Pay when you receive or collect your order',
+                    payment == 'Cash on delivery',
+                    () => setState(() => payment = 'Cash on delivery'),
+                  ),
+                  const SizedBox(height: 8),
+                  _choice(
+                    Icons.credit_card,
+                    'Visa (demo)',
+                    'No real card details or charges',
+                    payment == 'Visa (demo)',
+                    () => setState(() => payment = 'Visa (demo)'),
+                  ),
+                  if (payment == 'Visa (demo)') ...[
+                    _gap(),
+                    const Text('Demo card ending 4242 · No real payment.'),
+                  ],
+                ]),
+              ),
+              _gap(),
+              const _Section('Order summary'),
+              _gap(),
+              _box(
+                child: _column([
+                  for (final e in d.cart.entries) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('${e.key.displayName} × ${e.value}'),
+                        ),
+                        Text(_money(e.key.price * e.value)),
+                      ],
+                    ),
+                    _gap(),
+                  ],
+                  const Divider(color: _line),
+                  _detail4(
+                    Icons.shopping_bag_outlined,
+                    'Subtotal',
+                    _money(d.total),
+                  ),
+                  for (final store in stores)
+                    _detail4(
+                      Icons.local_shipping_outlined,
+                      store,
+                      rate(store) == null
+                          ? 'Choose area'
+                          : rate(store) == 0
+                          ? 'Free'
+                          : _money(rate(store)!),
+                    ),
+                  const Divider(color: _line),
+                  _detail4(
+                    Icons.payments_outlined,
+                    'Total',
+                    valid ? _money(total) : 'Pending address',
+                  ),
+                  Text(
+                    stores.length == 1
+                        ? 'One store order will be created.'
+                        : '${stores.length} separate store orders will be created.',
+                    style: const TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ]),
+              ),
+              if (!stockValid)
+                const Text(
+                  'Stock changed. Return to your cart to update quantities.',
                 ),
             ],
           ),
-      ],
-      const _Section('Payment'),
-      _chips(
-        ['Cash on delivery', 'Visa (demo)'],
-        payment,
-        (v) => setState(() => payment = v),
-      ),
-      _gap(),
-      if (payment == 'Visa (demo)')
-        const Text('Demo card ending 4242 · No real card details or charges.'),
-      _gap(),
-      _box(
-        child: _column([
-          const _Section('Cost summary'),
-          _detail4(Icons.shopping_bag_outlined, 'Products', _money(d.total)),
-          for (final store in stores)
-            _detail4(
-              Icons.local_shipping_outlined,
-              store,
-              rate(store) == null ? 'Not available' : _money(rate(store)!),
+        ),
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: _column([
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Total',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    valid ? _money(total) : 'Choose delivery area',
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(
+                      color: _rust,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          const Divider(color: _line),
-          _detail4(
-            Icons.payments_outlined,
-            'Total',
-            valid ? _money(d.total + fee) : 'Choose delivery area',
-          ),
-          Text('${stores.length} separate store orders will be created.'),
-        ]),
-      ),
-      _gap(),
-      FilledButton(
-        onPressed: submitting || stores.isEmpty
-            ? null
-            : () {
-                if (!valid) {
-                  widget.flows.notice(
-                    context,
-                    'Choose a supported delivery address or store pickup.',
-                  );
-                  return;
-                }
-                if (d.cart.entries.any((e) => e.value > d.available(e.key))) {
-                  widget.flows.notice(
-                    context,
-                    'Stock changed. Review your cart.',
-                  );
-                  return;
-                }
-                submitting = true;
-                ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
-                d.change(() {
-                  for (final store in stores) {
-                    final items = Map<_Product, int>.fromEntries(
-                      d.cart.entries.where((e) => e.key.store == store),
-                    );
-                    final sum =
-                        items.entries.fold<int>(
-                          0,
-                          (n, e) => n + e.key.price * e.value,
-                        ) +
-                        rate(store)!;
-                    d.orders.insert(
-                      0,
-                      _Order(
-                          1001 + d.orders.length,
-                          items,
-                          method(store),
-                          payment,
-                          sum,
-                        )
-                        ..address = method(store) == 'Home delivery'
-                            ? deliveryAddress!
-                            : '',
-                    );
-                  }
-                  d.cart.clear();
-                }, 'Demo order request sent');
-                Navigator.pop(context);
-                widget.flows.orders();
-              },
-        child: const Text('Place demo order'),
-      ),
-    ]);
-  }
+            const SizedBox(height: 8),
+            FilledButton(
+              key: const Key('checkout_place_order'),
+              onPressed: submitting || !valid || !stockValid
+                  ? null
+                  : () {
+                      if (!d.cartStockValid || d.cart.isEmpty) return;
+                      setState(() => submitting = true);
+                      ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+                      d.change(() {
+                        for (final store in stores) {
+                          final items = Map<_Product, int>.fromEntries(
+                            d.cart.entries.where((e) => e.key.store == store),
+                          );
+                          final sum =
+                              items.entries.fold<int>(
+                                0,
+                                (n, e) => n + e.key.price * e.value,
+                              ) +
+                              rate(store)!;
+                          d.orders.insert(
+                            0,
+                            _Order(
+                                1001 + d.orders.length,
+                                items,
+                                method(store),
+                                payment,
+                                sum,
+                              )
+                              ..address = method(store) == 'Home delivery'
+                                  ? deliveryAddress!
+                                  : '',
+                          );
+                        }
+                        d.cart.clear();
+                      }, 'Demo order request sent');
+                      Navigator.pop(context);
+                      widget.flows.orders();
+                    },
+              child: const Text('Place demo order'),
+            ),
+          ]),
+        ),
+      ],
+    );
+  });
 }
 
 class _ActivityList extends StatefulWidget {
@@ -1745,6 +2254,14 @@ class _ActivityListState extends State<_ActivityList> {
         )
         .toList();
     return _column([
+      if (!widget.orders) ...[
+        OutlinedButton.icon(
+          onPressed: () => widget.flows.localClinicPortal(bookings: true),
+          icon: const Icon(Icons.medical_services_outlined),
+          label: const Text('Local clinic bookings'),
+        ),
+        _gap(),
+      ],
       _chips(['Active', 'History'], filter, (v) => setState(() => filter = v)),
       _gap(),
       if (widget.orders) ...[
@@ -1815,7 +2332,6 @@ class _ListingListState extends State<_ListingList> {
                 child: _Heading(
                   'Give them a home',
                   'Free adoption · Safe handover',
-                  serif: true,
                 ),
               ),
               const SizedBox(width: 8),

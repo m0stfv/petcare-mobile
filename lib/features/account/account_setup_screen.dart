@@ -1,4 +1,7 @@
 import 'dart:typed_data';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../auth/petcare_auth.dart';
+import '../auth/account_destination.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,7 +80,7 @@ class _SetupFrame extends StatelessWidget {
 class _Action extends StatelessWidget {
   const _Action({required this.label, required this.onPressed, this.buttonKey});
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final Key? buttonKey;
   @override
   Widget build(BuildContext context) => FilledButton(
@@ -105,6 +108,8 @@ class _Field extends StatelessWidget {
     this.keyboardType,
     this.obscure = false,
     this.suffix,
+    this.prefix,
+    this.hint,
   });
   final TextEditingController controller;
   final String label;
@@ -113,6 +118,8 @@ class _Field extends StatelessWidget {
   final TextInputType? keyboardType;
   final bool obscure;
   final Widget? suffix;
+  final IconData? prefix;
+  final String? hint;
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 18),
@@ -141,6 +148,8 @@ class _Field extends StatelessWidget {
             filled: true,
             fillColor: Colors.white,
             suffixIcon: suffix,
+            prefixIcon: prefix == null ? null : Icon(prefix, color: _muted, size: 21),
+            hintText: hint,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 16,
               vertical: 17,
@@ -174,6 +183,7 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
   bool _hidden = true;
+  bool _busy = false;
   @override
   void dispose() {
     _email.dispose();
@@ -182,135 +192,139 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
     super.dispose();
   }
 
+  void _notice(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try { await action(); }
+    on FirebaseAuthException catch (error) {
+      _notice(switch (error.code) {
+        'invalid-credential' || 'wrong-password' || 'user-not-found' => 'Incorrect email or password.',
+        'email-already-in-use' => 'An account already exists. Sign in instead.',
+        'weak-password' => 'Choose a stronger password.',
+        'network-request-failed' => 'Check your internet connection.',
+        'too-many-requests' => 'Too many attempts. Try again later.',
+        _ => 'Authentication could not complete. Please try again.',
+      });
+    } on FormatException catch (error) {
+      if (widget.createAccount && error.message == 'Verification email sent. Open the link, then sign in.' && mounted) {
+        _notice(error.message);
+        context.go(AppRoutes.signIn);
+      } else {
+        _notice(error.message);
+      }
+    }
+    catch (_) { _notice('Could not complete the request. Check your connection and try again.'); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _openSession(OwnerSession session) async {
+    if (!mounted) return;
+    _password.clear();
+    _confirm.clear();
+    await OwnerLocalAccountStore.activate(session);
+    if (mounted) context.go(PetCareAuth.testing ? accountDestination(session) : AppRoutes.accountType, extra: session);
+  }
+
   Future<void> _continueAccount() async {
     if (!_form.currentState!.validate()) return;
-    try {
-      final session = await OwnerLocalAccountStore.findOrCreateByEmail(
-        _email.text.trim(),
-      );
-      if (!mounted) return;
-      _password.clear();
-      _confirm.clear();
-      if (session.name.trim().isNotEmpty) {
-        await OwnerLocalAccountStore.activate(session);
-        if (!mounted) return;
-        context.go(AppRoutes.dashboard, extra: session);
-      } else {
-        context.go(AppRoutes.profileSetup, extra: session);
-      }
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not open your local profile. Please try again.'),
-        ),
-      );
-    }
+    await _run(() async => _openSession(await PetCareAuth.email(_email.text.trim(), _password.text, create: widget.createAccount)));
+  }
+
+  Future<void> _forgot() async {
+    final email = _email.text.trim();
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) { _notice('Enter your email address first.'); return; }
+    await _run(() async {
+      await PetCareAuth.reset(email);
+      _notice('If an account exists, a password reset email has been sent.');
+    });
+  }
+
+  Future<void> _resend() async {
+    if (!_form.currentState!.validate()) return;
+    await _run(() async {
+      await PetCareAuth.resend(_email.text.trim(), _password.text);
+      _notice('Check your email for the verification link.');
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final ar = ref.watch(localeProvider).languageCode == 'ar';
     final create = widget.createAccount;
-    return _SetupFrame(
-      title: create
-          ? (ar ? 'إنشاء حساب' : 'Create account')
-          : (ar ? 'تسجيل الدخول' : 'Sign In'),
-      subtitle: create
-          ? (ar
-                ? 'ابدأ رحلتك مع حيوانك الأليف.'
-                : 'A better everyday life for you and your pet.')
-          : (ar ? 'مرحبًا بعودتك.' : 'Good to have you back.'),
-      back: create ? () => context.go(AppRoutes.signIn) : null,
-      children: [
-        Form(
-          key: _form,
-          child: Column(
-            children: [
-              _Field(
-                controller: _email,
-                label: ar ? 'البريد الإلكتروني' : 'Email address',
-                fieldKey: const Key('account_email'),
-                keyboardType: TextInputType.emailAddress,
-                validator: (v) =>
-                    RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                        .hasMatch(v?.trim() ?? '')
-                    ? null
-                    : (ar
-                          ? 'أدخل بريدًا صحيحًا'
-                          : 'Enter a valid email address'),
-              ),
-              _Field(
-                controller: _password,
-                label: ar ? 'كلمة المرور' : 'Password',
-                fieldKey: const Key('account_password'),
-                obscure: _hidden,
-                validator: (v) => (v ?? '').length >= (create ? 8 : 1)
-                    ? null
-                    : (ar
-                          ? 'تحقق من كلمة المرور'
-                          : (create
-                                ? 'Use at least 8 characters'
-                                : 'Enter your password')),
-                suffix: IconButton(
-                  onPressed: () => setState(() => _hidden = !_hidden),
-                  tooltip: ar
-                      ? 'إظهار أو إخفاء كلمة المرور'
-                      : 'Show or hide password',
-                  icon: Icon(
-                    _hidden
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                    color: _muted,
+    return Scaffold(
+      backgroundColor: _cream,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+              children: [
+                Row(children: [
+                  if (create) ...[
+                    IconButton(onPressed: _busy ? null : () => context.go(AppRoutes.signIn), icon: const Icon(Icons.arrow_back_rounded, color: _ink)),
+                    const SizedBox(width: 4),
+                  ],
+                  Container(
+                    width: 45, height: 45,
+                    decoration: BoxDecoration(color: _rust, borderRadius: BorderRadius.circular(15)),
+                    child: Padding(padding: const EdgeInsets.all(8), child: Image.asset('assets/images/petcare_intro/petcare_mark.png', fit: BoxFit.contain)),
                   ),
+                  const SizedBox(width: 9),
+                  const Text('PetCare', style: TextStyle(color: _ink, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -.7)),
+                ]),
+                const SizedBox(height: 24),
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(color: const Color(0xFFF0DCD1), borderRadius: BorderRadius.circular(26)),
+                  child: Row(children: [
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(create ? 'LET’S GET STARTED' : 'GOOD TO SEE YOU', style: const TextStyle(color: _rust, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 8),
+                      Text(create ? 'Care begins here.' : 'Welcome back.', style: const TextStyle(color: _ink, fontSize: 29, height: 1.12, fontWeight: FontWeight.w800, letterSpacing: -1.4)),
+                      const SizedBox(height: 8),
+                      Text(create ? 'One place for everything pet care.' : 'Your pet’s world is waiting for you.', style: const TextStyle(color: _muted, fontSize: 13, height: 1.4)),
+                    ])),
+                    const SizedBox(width: 8),
+                    Container(width: 60, height: 60, decoration: const BoxDecoration(color: _cream, shape: BoxShape.circle), child: const Icon(Icons.pets_rounded, color: _rust, size: 32)),
+                  ]),
                 ),
-              ),
-              if (create)
-                _Field(
-                  controller: _confirm,
-                  label: ar ? 'تأكيد كلمة المرور' : 'Confirm password',
-                  fieldKey: const Key('account_confirm'),
-                  obscure: _hidden,
-                  validator: (v) => v == _password.text
-                      ? null
-                      : (ar
-                            ? 'كلمتا المرور غير متطابقتين'
-                            : 'Passwords do not match'),
+                const SizedBox(height: 22),
+                Text(create ? 'Create account' : 'Sign in', style: const TextStyle(color: _ink, fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -.6)),
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  key: const Key('account_google'),
+                  onPressed: _busy ? null : () => _run(() async => _openSession(await PetCareAuth.google())),
+                  style: OutlinedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF1F1F1F), minimumSize: const Size(double.infinity, 52), side: const BorderSide(color: Color(0xFF747775)), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Image.asset('assets/images/petcare_setup/google_g.png', width: 20, height: 20, fit: BoxFit.contain),
+                    const SizedBox(width: 10),
+                    const Text('Continue with Google', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  ]),
                 ),
-              const SizedBox(height: 8),
-              _Action(
-                buttonKey: const Key('account_continue'),
-                label: ar ? 'متابعة التجربة' : 'Continue in preview',
-                onPressed: _continueAccount,
-              ),
-            ],
+                const SizedBox(height: 16),
+                const Row(children: [Expanded(child: Divider(color: _line)), Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('or use email', style: TextStyle(color: _muted, fontSize: 12))), Expanded(child: Divider(color: _line))]),
+                const SizedBox(height: 15),
+                Form(key: _form, child: Column(children: [
+                  _Field(controller: _email, label: 'Email address', fieldKey: const Key('account_email'), keyboardType: TextInputType.emailAddress, prefix: Icons.mail_outline_rounded, hint: 'you@example.com', validator: (v) => RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v?.trim() ?? '') ? null : 'Enter a valid email address'),
+                  _Field(controller: _password, label: 'Password', fieldKey: const Key('account_password'), obscure: _hidden, prefix: Icons.lock_outline_rounded, hint: create ? 'At least 8 characters' : 'Enter your password', validator: (v) => (v ?? '').length >= (create ? 8 : 1) ? null : (create ? 'Use at least 8 characters' : 'Enter your password'), suffix: IconButton(onPressed: () => setState(() => _hidden = !_hidden), tooltip: 'Show or hide password', icon: Icon(_hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: _muted))),
+                  if (create) _Field(controller: _confirm, label: 'Confirm password', fieldKey: const Key('account_confirm'), obscure: _hidden, prefix: Icons.lock_outline_rounded, hint: 'Repeat password', validator: (v) => v == _password.text ? null : 'Passwords do not match'),
+                  if (!create) Align(alignment: AlignmentDirectional.centerEnd, child: TextButton(onPressed: _busy ? null : _forgot, child: const Text('Forgot password?', style: TextStyle(color: _rust, fontWeight: FontWeight.w600)))),
+                  const SizedBox(height: 4),
+                  _Action(buttonKey: const Key('account_continue'), label: _busy ? 'Please wait…' : (create ? 'Create account' : 'Sign in'), onPressed: _busy ? null : _continueAccount),
+                ])),
+                const SizedBox(height: 12),
+                TextButton(key: const Key('account_switch'), onPressed: _busy ? null : () => context.go(create ? AppRoutes.signIn : AppRoutes.signUp), child: Text(create ? 'Already a member? Sign in' : 'New to PetCare? Create an account', style: const TextStyle(color: _rust, fontWeight: FontWeight.w700))),
+                if (!create) TextButton(onPressed: _busy ? null : _resend, child: const Text('Resend verification email', style: TextStyle(color: _muted, fontSize: 12))),
+                if (create) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Verify your email before choosing your account type.', textAlign: TextAlign.center, style: TextStyle(color: _muted, fontSize: 12))),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 16),
-        TextButton(
-          key: const Key('account_switch'),
-          onPressed: () =>
-              context.go(create ? AppRoutes.signIn : AppRoutes.signUp),
-          child: Text(
-            create
-                ? (ar
-                      ? 'لديك حساب؟ سجل الدخول'
-                      : 'Already have an account? Sign in')
-                : (ar
-                      ? 'ليس لديك حساب؟ أنشئ حسابًا'
-                      : 'New here? Create an account'),
-            style: const TextStyle(color: _rust, fontWeight: FontWeight.w600),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          ar
-              ? 'وضع تجريبي محلي: البريد يحدد ملفك على هذا الجهاز. كلمة المرور لا يتم التحقق منها أو حفظها، ولا يوجد تسجيل دخول آمن أو خادم.'
-              : 'Local preview only: your email identifies this device profile. The password is not checked or saved. No secure authentication or server is connected.',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: _muted, fontSize: 12, height: 1.5),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -475,6 +489,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                   session.city = _city.text.trim();
                   session.profilePhoto = _profilePhoto ?? session.profilePhoto;
                   try {
+                    await PetCareAuth.saveProfile(session);
                     await OwnerLocalAccountStore.activate(session);
                     if (context.mounted) {
                       context.go(AppRoutes.petChoice, extra: session);
@@ -496,8 +511,8 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         const SizedBox(height: 16),
         Text(
           ar
-              ? 'سيتم حفظ ملفك وصورتك محليًا على هذا الجهاز فقط.'
-              : 'Your profile and photo are saved locally on this device only.',
+              ? 'يتم مزامنة الاسم مع حسابك. يتم حفظ الموقع والصورة محليًا حاليًا.'
+              : 'Your name is synced to your account. Location and photo are currently stored on this device.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: _muted, fontSize: 12),
         ),

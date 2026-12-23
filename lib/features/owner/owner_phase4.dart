@@ -25,7 +25,6 @@ Widget _serviceTile(
             fontSize: large ? 23 : 17,
             fontWeight: FontWeight.w700,
             color: _ink,
-            fontFamily: 'serif',
           ),
         ),
         const SizedBox(height: 4),
@@ -55,7 +54,6 @@ Widget _petCard4(_OwnerHomeScreenState owner, OwnerPet p) => _box(
               Text(
                 p.name,
                 style: const TextStyle(
-                  fontFamily: 'serif',
                   fontSize: 24,
                   fontWeight: FontWeight.w700,
                   color: _ink,
@@ -312,9 +310,19 @@ Widget _dateField4(
 );
 
 const _services4 = ['General checkup', 'Vaccination', 'Dental care'];
+// Illustrative catalog for the first demo clinic; other clinics keep their own list.
+const _extendedServices4 = [
+  ..._services4,
+  'Laboratory tests',
+  'Diagnostic imaging',
+  'Minor surgery',
+];
 int _fee4(String service) => switch (service) {
   'Vaccination' => 350,
   'Dental care' => 400,
+  'Laboratory tests' => 450,
+  'Diagnostic imaging' => 600,
+  'Minor surgery' => 900,
   _ => 250,
 };
 List<String> _doctors4(_Clinic c) => [
@@ -407,6 +415,26 @@ Widget _bookingSummary4(
   ]),
 );
 
+Widget _clinicMetric(IconData icon, String value, String label) => _box(
+  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 3),
+  child: Column(
+    children: [
+      Icon(icon, color: _rust, size: 25),
+      const SizedBox(height: 6),
+      Text(
+        value,
+        maxLines: 1,
+        style: const TextStyle(fontWeight: FontWeight.w700, color: _ink),
+      ),
+      Text(
+        label,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 11, color: _muted),
+      ),
+    ],
+  ),
+);
+
 class _ClinicDetails4 extends StatefulWidget {
   const _ClinicDetails4({required this.flows, required this.clinic});
   final _OwnerFlows flows;
@@ -417,123 +445,458 @@ class _ClinicDetails4 extends StatefulWidget {
 
 class _ClinicDetails4State extends State<_ClinicDetails4> {
   String tab = 'Overview';
+  String query = '';
+  final _search = TextEditingController();
+  final _tabsAnchor = GlobalKey();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _select(String value) {
+    if (tab == value) return;
+    FocusScope.of(context).unfocus();
+    setState(() => tab = value);
+  }
+
+  void _selectFromHero(String value) {
+    _select(value);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final anchor = _tabsAnchor.currentContext;
+      if (anchor != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            anchor,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final f = widget.flows, c = widget.clinic;
+    final services = c.services
+        .where((s) => s.toLowerCase().contains(query))
+        .toList();
     return f.live(
-      (context) => _column([
-        _demoNote(),
-        _gap(),
-        _demoPhoto(
-          _clinicPhoto5(c),
-          Icons.medical_services_outlined,
-          height: 180,
-        ),
-        _gap(),
-        Row(
-          children: [
-            Expanded(
-              child: _Heading(
-                c.name,
-                '${c.area} · ★ ${c.rating} · ${c.distance} km',
-                serif: true,
+      (context) => fw.CustomScrollView(
+        key: const Key('clinic_details_scroll'),
+        slivers: [
+          fw.SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            sliver: fw.SliverToBoxAdapter(
+              child: _column([
+                _demoPhoto(
+                  _clinicPhoto5(c),
+                  Icons.medical_services_outlined,
+                  height: 184,
+                ),
+                _gap(),
+                const Text(
+                  'VETERINARY CLINIC · DEMO',
+                  style: TextStyle(
+                    color: _rust,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: .7,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(child: _Heading(c.name, '${c.area}, Cairo')),
+                    _roundAction(
+                      f.d.savedClinics.contains(c)
+                          ? Icons.favorite
+                          : Icons.favorite_border,
+                      'Save clinic',
+                      () => f.d.change(() {
+                        if (!f.d.savedClinics.add(c)) {
+                          f.d.savedClinics.remove(c);
+                        }
+                      }),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _clinicMetric(
+                        Icons.star_outline,
+                        c.rating,
+                        'Demo rating',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _clinicMetric(
+                        Icons.location_on_outlined,
+                        '${c.distance} km',
+                        'Distance',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _clinicMetric(
+                        Icons.access_time,
+                        c.open ? 'Open' : 'Closed',
+                        'Demo hours',
+                      ),
+                    ),
+                  ],
+                ),
+                _gap(),
+                const Text(
+                  'Sample provider · Verification is simulated. Illustrative photograph, not an actual clinic.',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+                _gap(),
+                FilledButton(
+                  key: const Key('clinic_explore_services'),
+                  onPressed: () => _selectFromHero('Services'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _rust,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 13,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.medical_services_outlined, size: 25),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Explore services',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            SizedBox(height: 3),
+                            Text(
+                              'Discover treatments & prices',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.arrow_forward, size: 20),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _selectFromHero('Doctors'),
+                        child: const Text(
+                          'Meet doctors',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => f.book(c),
+                        child: const Text(
+                          'Book appointment',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                _gap(),
+                SizedBox(key: _tabsAnchor, height: 1),
+              ]),
+            ),
+          ),
+          fw.SliverPersistentHeader(
+            pinned: true,
+            delegate: _ClinicTabsHeader(tab, _select),
+          ),
+          if (tab == 'Overview')
+            fw.SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              sliver: fw.SliverToBoxAdapter(
+                child: _column([
+                  _Section('About ${c.name}'),
+                  const Text(
+                    'Illustrative clinic profile. Services and schedules are sample data.',
+                  ),
+                  _gap(),
+                  _box(
+                    child: _column([
+                      _detail4(Icons.location_on_outlined, 'Branch', c.area),
+                      _detail4(
+                        Icons.access_time,
+                        'Schedule',
+                        c.open ? 'Open in demo' : 'Closed in demo',
+                      ),
+                      _detail4(
+                        Icons.phone_outlined,
+                        'Contact',
+                        'Not supplied in demo',
+                      ),
+                    ]),
+                  ),
+                  _gap(),
+                  OutlinedButton(
+                    onPressed: () async {
+                      final v = await f.form(context, 'Report clinic', [
+                        'Reason',
+                      ]);
+                      if (v != null && v[0].isNotEmpty) {
+                        f.d.change(() {}, 'Demo clinic report saved');
+                      }
+                    },
+                    child: const Text('Report a problem'),
+                  ),
+                ]),
               ),
             ),
-            _roundAction(
-              f.d.savedClinics.contains(c)
-                  ? Icons.favorite
-                  : Icons.favorite_border,
-              'Save clinic',
-              () => f.d.change(() {
-                if (!f.d.savedClinics.add(c)) {
-                  f.d.savedClinics.remove(c);
-                }
-              }),
+          if (tab == 'Services') ...[
+            fw.SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              sliver: fw.SliverToBoxAdapter(
+                child: _column([
+                  Row(
+                    children: [
+                      const Expanded(child: _Section('Our services')),
+                      Text(
+                        '${services.length} ${services.length == 1 ? 'service' : 'services'}',
+                        style: const TextStyle(color: _muted),
+                      ),
+                    ],
+                  ),
+                  _gap(),
+                  TextField(
+                    key: const Key('clinic_service_search'),
+                    controller: _search,
+                    onChanged: (v) =>
+                        setState(() => query = v.trim().toLowerCase()),
+                    decoration: InputDecoration(
+                      hintText: 'Search services',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear service search',
+                              onPressed: () {
+                                _search.clear();
+                                setState(() => query = '');
+                              },
+                              icon: const Icon(Icons.close),
+                            ),
+                    ),
+                  ),
+                  _gap(),
+                  if (services.isEmpty)
+                    _emptyPanel(
+                      Icons.search,
+                      'No matching services',
+                      'Try another search.',
+                    ),
+                ]),
+              ),
+            ),
+            fw.SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: fw.SliverList(
+                delegate: fw.SliverChildBuilderDelegate(
+                  (context, index) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _clinicServiceCard(f, c, services[index]),
+                  ),
+                  childCount: services.length,
+                ),
+              ),
             ),
           ],
-        ),
-        _box(
-          color: _peach,
-          child: _column([
-            const Text(
-              'Sample provider · Verification is simulated',
-              style: TextStyle(fontWeight: FontWeight.w600),
+          if (tab == 'Doctors')
+            fw.SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              sliver: fw.SliverToBoxAdapter(
+                child: _column([
+                  const _Section('Our veterinarians'),
+                  _gap(),
+                  for (final name in _doctors4(c))
+                    _item(
+                      name,
+                      'Veterinarian · Demo profile',
+                      Icons.person_outline,
+                      () => f.page(
+                        'Doctor profile',
+                        _doctor5(f, c, name),
+                        navigationTab: 1,
+                      ),
+                    ),
+                ]),
+              ),
             ),
-            Text(c.open ? 'Open in demo schedule' : 'Closed in demo schedule'),
-            const Text('Illustrative photograph, not an actual clinic.'),
-          ]),
-        ),
-        _gap(),
-        _tabs5(
-          ['Overview', 'Services', 'Doctors', 'Reviews'],
-          tab,
-          (v) => setState(() => tab = v),
-        ),
-        _gap(),
-        if (tab == 'Overview') ...[
-          _Section('About ${c.name}'),
-          const Text(
-            'Illustrative clinic profile. Services and schedules are sample data.',
-          ),
-          _gap(),
-          _detail4(Icons.location_on_outlined, 'Branch', c.area),
-          _detail4(
-            Icons.access_time,
-            'Schedule',
-            c.open ? 'Open in demo' : 'Closed in demo',
-          ),
-          _gap(),
-        ],
-        if (tab == 'Overview' || tab == 'Services') ...[
-          const _Section('Available services'),
-          _gap(),
-          for (final s in _services4)
-            _item(
-              s,
-              'Estimated ${_money(_fee4(s))}',
-              Icons.medical_services_outlined,
-              () => f.book(c, service: s),
+          if (tab == 'Reviews')
+            fw.SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              sliver: fw.SliverToBoxAdapter(
+                child: _column([
+                  const _Section('Patient reviews'),
+                  _gap(),
+                  _box(
+                    child: _column([
+                      _clinicMetric(
+                        Icons.star_outline,
+                        c.rating,
+                        'Demo rating',
+                      ),
+                      _gap(),
+                      const Text(
+                        'Sample review · Friendly and professional team.',
+                      ),
+                    ]),
+                  ),
+                ]),
+              ),
             ),
-        ],
-        if (tab == 'Overview' || tab == 'Doctors') ...[
-          const _Section('Meet our doctors'),
-          _gap(),
-          for (final name in _doctors4(c))
-            _item(
-              name,
-              'Veterinarian · Demo profile',
-              Icons.person_outline,
-              () => f.page('Doctor profile', _doctor5(f, c, name)),
-            ),
-        ],
-        if (tab == 'Reviews') ...[
-          const _Section('Reviews'),
-          _gap(),
-          _box(
-            child: const Text(
-              'Sample review · Friendly and professional team.',
-            ),
+          fw.SliverToBoxAdapter(
+            child: SizedBox(height: _dockBottomPadding(context)),
           ),
         ],
-        _gap(),
-        _primary('Book appointment', () => f.book(c)),
-        OutlinedButton(
-          onPressed: () async {
-            final v = await f.form(context, 'Report clinic', ['Reason']);
-            if (v != null && v[0].isNotEmpty) {
-              f.d.change(() {}, 'Demo clinic report saved');
-            }
-          },
-          child: const Text('Report a problem'),
-        ),
-      ]),
+      ),
     );
   }
 }
 
+class _ClinicTabsHeader extends fw.SliverPersistentHeaderDelegate {
+  _ClinicTabsHeader(this.selected, this.onSelect);
+  final String selected;
+  final ValueChanged<String> onSelect;
+  @override
+  double get minExtent => 58;
+  @override
+  double get maxExtent => 58;
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) => ColoredBox(
+    color: const Color(0xFFFAF8F5),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: _soft,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Row(
+          children: [
+            for (final label in const [
+              'Overview',
+              'Services',
+              'Doctors',
+              'Reviews',
+            ])
+              Expanded(
+                child: Semantics(
+                  selected: selected == label,
+                  button: true,
+                  child: InkWell(
+                    key: Key('clinic_tab_$label'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => onSelect(label),
+                    child: Container(
+                      margin: const EdgeInsets.all(3),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: selected == label
+                            ? Colors.white
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected == label ? _rust : _muted,
+                          fontSize: 12,
+                          fontWeight: selected == label
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+  @override
+  bool shouldRebuild(covariant _ClinicTabsHeader oldDelegate) =>
+      oldDelegate.selected != selected || oldDelegate.onSelect != onSelect;
+}
+
+Widget _clinicServiceCard(_OwnerFlows f, _Clinic c, String service) => _box(
+  child: Row(
+    children: [
+      _iconTile(switch (service) {
+        'Vaccination' => Icons.vaccines_outlined,
+        'Dental care' => Icons.health_and_safety_outlined,
+        'Laboratory tests' => Icons.science_outlined,
+        'Diagnostic imaging' => Icons.monitor_heart_outlined,
+        'Minor surgery' => Icons.medical_services_outlined,
+        _ => Icons.medical_services_outlined,
+      }),
+      const SizedBox(width: 12),
+      Expanded(
+        child: InkWell(
+          onTap: () => f.book(c, service: service),
+          child: _column([
+            Text(
+              service,
+              style: const TextStyle(fontWeight: FontWeight.w700, color: _ink),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Estimated ${_money(_fee4(service))}',
+              style: const TextStyle(color: _muted, fontSize: 12),
+            ),
+          ]),
+        ),
+      ),
+      TextButton(
+        onPressed: () => f.book(c, service: service),
+        child: const Text('Book'),
+      ),
+    ],
+  ),
+);
+
 Widget _myListings4(_OwnerFlows f) => f.live(
   (context) => _column([
-    const _Heading('My listings', 'Adoption and lost pet reports', serif: true),
+    const _Heading('My listings', 'Adoption and lost pet reports'),
     for (final a in [...f.d.adoption, ...f.d.lost].where((a) => a.mine))
       _item(a.name, '${a.kind} · ${a.status}', Icons.pets, () => f.listing(a)),
     if (![...f.d.adoption, ...f.d.lost].any((a) => a.mine))
@@ -552,11 +915,7 @@ Widget _myListings4(_OwnerFlows f) => f.live(
 );
 Widget _addresses4(_OwnerFlows f) => f.live(
   (context) => _column([
-    const _Heading(
-      'Saved addresses',
-      'Session-only delivery details',
-      serif: true,
-    ),
+    const _Heading('Saved addresses', 'Session-only delivery details'),
     for (final address in f.d.addresses)
       _box(
         child: Row(
